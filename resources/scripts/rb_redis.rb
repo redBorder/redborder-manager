@@ -33,24 +33,29 @@ Chef::Config[:http_retry_count] = 5
 hostname = `hostname -s`.strip
 node = Chef::Node.load(hostname)
 
-redis_secrets = {}
-
-begin
-  redis_secrets = Chef::DataBagItem.load('passwords', 'redis')
-rescue
-  redis_secrets = {}
+# OpenBao installs: the agent renders the password into memory (/run); older installs use the data bag
+auth_file = '/run/rb-secrets/redis/auth.conf'
+redis_password = File.exist?(auth_file) && File.read(auth_file)[/^requirepass (\S+)/, 1]
+unless redis_password
+  begin
+    redis_password = Chef::DataBagItem.load('passwords', 'redis')['pass']
+  rescue
+    redis_password = nil
+  end
 end
 
 redis_master = node['redborder']['managers_per_services']['redis'].first
 redis_port = node['redis']['port']
-redis_password = redis_secrets['pass']
+
+# REDISCLI_AUTH instead of -a: arguments are visible to every user in ps
+ENV['REDISCLI_AUTH'] = redis_password if redis_password
 
 if options[:terminal]
-  exec("redis-cli -h #{redis_master} -p #{redis_port} -a '#{redis_password}'")
+  exec("redis-cli -h #{redis_master} -p #{redis_port}")
 elsif options[:list_incident_keys]
-  system("redis-cli -h #{redis_master} -p #{redis_port} -a '#{redis_password}' --scan")
+  system("redis-cli -h #{redis_master} -p #{redis_port} --scan")
 elsif options[:replication_status]
-  system("redis-cli -a '#{redis_password}' -p #{redis_port} INFO replication")
+  system("redis-cli -p #{redis_port} INFO replication")
 else
   puts OptionParser.new { |opts|
     opts.banner = 'Usage: rb_redis [options]'
