@@ -265,15 +265,12 @@ _RBEOF2_
 _RBEOF2_
 
   # Vault passwords
+  # Not a secret today: HASH_KEY is the same fixed value on every install, so it stays in the data bag
   cat > /var/chef/data/data_bag_encrypted/passwords/vault.json <<-_RBEOF_
 {
   "id": "vault",
+  "hash_key": "$HASH_KEY",
   "hash_function": "$HASH_FUNCTION"
-}
-_RBEOF_
-  seed vault <<-_RBEOF_
-{
-  "hash_key": "$HASH_KEY"
 }
 _RBEOF_
 
