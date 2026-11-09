@@ -498,6 +498,11 @@ function configure_leader(){
 
   # Delete encrypted data BAGS
   rm -rf /var/chef/data/data_bag_encrypted/*
+  # Plain (unencrypted) data bag files with private keys or S3 keys are uploaded now: off the disk.
+  # shortcut: shred cannot guarantee overwrite on XFS; the real fix is never writing them (keys into OpenBao, M2)
+  for f in /var/chef/data/data_bag/certs/*.json /var/chef/data/data_bag/passwords/s3.json /var/chef/data/data_bag/rBglobal/malware-bucket.json; do
+    [ -f "$f" ] && shred -u "$f"
+  done
 
   # Configure data bags permissions
   $RBBIN/rb_configure_chef_data_bag_acls.sh
