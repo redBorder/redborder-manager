@@ -550,10 +550,29 @@ dialog = MRDialog.new
 dialog.clear = true
 dialog.title = "Configuration result"
 
+show_key = false
 if exit_status.zero?
-  dialog.msgbox("Manager configuration finished successfully.\nTotal configuration time: #{elapsed_time}\n\nYou can now visit the web interface at #{manager_url}", 9, 90)
+  msg = "Manager configuration finished successfully.\nTotal configuration time: #{elapsed_time}\n\nYou can now visit the web interface at #{manager_url}"
+  if File.exist?('/run/rb_openbao/unseal_key')
+    msg += "\n\nShow the OpenBao unseal key now? It is needed after a reboot and lost\nif this node reboots before you save it (later: rb_openbao show-key)."
+    show_key = dialog.yesno(msg, 13, 90)
+  else
+    dialog.msgbox(msg, 9, 90)
+  end
 else
   dialog.msgbox("rb_init_conf/bootstrap failed (exit code #{exit_status}).\nCheck #{log_file} for details.", 8, 80)
+end
+
+# The OpenBao unseal key is shown here, outside the logged rb_init_conf run, and only once.
+if show_key
+  # dialog leaves the tty without newline translation (staircase output, garbled paste)
+  system('stty', 'sane')
+  system('clear')
+  begin
+    system('/usr/bin/rb_openbao', 'show-key')
+  rescue Interrupt
+    # rb_openbao already printed what to do next
+  end
 end
 
 ## vim:ts=4:sw=4:expandtab:ai:nowrap:formatoptions=croqln:

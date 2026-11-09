@@ -515,6 +515,11 @@ function configure_leader(){
   e_title "redborder install run (1/2) $(date)" | tee -a /root/.install-chef-client.log
   chef-client | tee -a /root/.install-chef-client.log
 
+  # OpenBao is installed by run 1/2. rb_openbao never prints the unseal key: this output is logged.
+  # The key stays in /run until an operator runs 'rb_openbao show-key' (the setup wizard does it at the end).
+  e_title "Initialising OpenBao"
+  /usr/bin/rb_openbao init 2>&1 | tee -a /root/.install-chef-client.log
+
   # Replace chef-server SV init scripts by systemd scripts
   chef_server_ctl graceful-kill &>/dev/null
   if [ "$(ls -A /opt/opscode/service)" ]; then
