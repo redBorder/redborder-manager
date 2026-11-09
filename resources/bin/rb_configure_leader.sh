@@ -22,25 +22,25 @@ function configure_db(){
   [ "x$AIRFLOWPASS" == "x" ] && AIRFLOWPASS="`< /dev/urandom tr -dc A-Za-z0-9 | head -c128 | sed 's/ //g'`"
 
   # Druid DATABASE
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE USER druid WITH PASSWORD '$DRUIDDBPASS';"
+  printf "%s\n" "CREATE USER druid WITH PASSWORD '$DRUIDDBPASS';" | env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST
   env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "DROP DATABASE IF EXISTS druid;"
   env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "GRANT druid TO $DB_ADMINUSER;"
   env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE DATABASE druid OWNER druid;"
 
   # redborder DATABASE
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE USER redborder WITH PASSWORD '$REDBORDERDBPASS';"
+  printf "%s\n" "CREATE USER redborder WITH PASSWORD '$REDBORDERDBPASS';" | env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST
   env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "DROP DATABASE IF EXISTS redborder;"
   env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "GRANT redborder TO $DB_ADMINUSER;"
   env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE DATABASE redborder OWNER redborder;"
 
   # radius DATABASE
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE USER radius WITH PASSWORD '$RADIUSPASS';"
+  printf "%s\n" "CREATE USER radius WITH PASSWORD '$RADIUSPASS';" | env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST
   env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "DROP DATABASE IF EXISTS radius;"
   env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "GRANT radius TO $DB_ADMINUSER;"
   env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE DATABASE radius OWNER radius;"
 
   # monitors DATABASE
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE USER monitors WITH PASSWORD '$MONITORSPASS';"
+  printf "%s\n" "CREATE USER monitors WITH PASSWORD '$MONITORSPASS';" | env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST
   env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "DROP DATABASE IF EXISTS monitors;"
   env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "GRANT monitors TO $DB_ADMINUSER;"
   env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE DATABASE monitors OWNER monitors;"
@@ -49,7 +49,7 @@ function configure_db(){
   env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE USER rep REPLICATION LOGIN CONNECTION LIMIT 100;"
 
   # airflow DATABASE
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE USER airflow WITH PASSWORD '$AIRFLOWPASS';"
+  printf "%s\n" "CREATE USER airflow WITH PASSWORD '$AIRFLOWPASS';" | env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST
   env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "DROP DATABASE IF EXISTS airflow;"
   env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "GRANT airflow TO $DB_ADMINUSER;"
   env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE DATABASE airflow OWNER airflow;"
@@ -79,6 +79,12 @@ function configure_sensor_nodes(){
   }
 }
 _RBEOF2_
+}
+
+# Service passwords go to OpenBao, not to data bags: they wait in tmpfs (root only) until
+# 'rb_openbao init' imports and wipes them in the first Chef run.
+function seed(){
+  ( umask 077; mkdir -p /run/rb_openbao/seed && cat > /run/rb_openbao/seed/$1.json )
 }
 
 function configure_dataBags(){
@@ -196,7 +202,7 @@ _RBEOF_
 }
 _RBEOF_
 
-  cat > /var/chef/data/data_bag_encrypted/passwords/vrrp.json <<-_RBEOF_
+  seed vrrp <<-_RBEOF_
 {
   "id": "vrrp",
   "username": "vrrp",
@@ -206,7 +212,7 @@ _RBEOF_
 _RBEOF_
 
   # DB druid passwords
-  cat > /var/chef/data/data_bag_encrypted/passwords/db_druid.json <<-_RBEOF_
+  seed db_druid <<-_RBEOF_
 {
   "id": "db_druid",
   "username": "druid",
@@ -218,7 +224,7 @@ _RBEOF_
 _RBEOF_
 
   # DB redborder passwords
-  cat > /var/chef/data/data_bag_encrypted/passwords/db_redborder.json <<-_RBEOF_
+  seed db_redborder <<-_RBEOF_
 {
   "id": "db_redborder",
   "username": "redborder",
@@ -230,7 +236,7 @@ _RBEOF_
 _RBEOF_
 
   # DB radius passwords
-  cat > /var/chef/data/data_bag_encrypted/passwords/db_radius.json <<- _RBEOF2_
+  seed db_radius <<- _RBEOF2_
 {
   "id": "db_radius",
   "username": "radius",
@@ -242,7 +248,7 @@ _RBEOF_
 _RBEOF2_
 
   # Vault passwords
-  cat > /var/chef/data/data_bag_encrypted/passwords/vault.json <<-_RBEOF_
+  seed vault <<-_RBEOF_
 {
   "id": "vault",
   "hash_key": "$HASH_KEY",
@@ -283,7 +289,7 @@ _RBEOF_
 
   #webui secret token
   WEBISECRET="`< /dev/urandom tr -dc A-Za-z0-9 | head -c128 | sed 's/ //g'`"
-  cat > /var/chef/data/data_bag_encrypted/passwords/webui_secret.json <<-_RBEOF_
+  seed webui_secret <<-_RBEOF_
 {
   "id": "webui_secret",
   "secret": "$WEBISECRET"
@@ -294,7 +300,7 @@ _RBEOF_
 
   #drill password token
   DRILL_SECRET="`< /dev/urandom tr -dc A-Za-z0-9 | head -c128 | sed 's/ //g'`"
-  cat > /var/chef/data/data_bag_encrypted/passwords/drill.json <<-_RBEOF_
+  seed drill <<-_RBEOF_
 {
   "id": "drill",
   "truststore_password": "$DRILL_SECRET"
@@ -304,7 +310,7 @@ _RBEOF_
   #airflow password token
   AIRFLOW_USER="airflow"
   AIRFLOW_SECRET="`< /dev/urandom tr -dc A-Za-z0-9 | head -c32 | sed 's/ //g'`"
-  cat > /var/chef/data/data_bag_encrypted/passwords/db_airflow.json <<-_RBEOF_
+  seed db_airflow <<-_RBEOF_
 {
   "id": "db_airflow",
   "user": "$AIRFLOW_USER",
