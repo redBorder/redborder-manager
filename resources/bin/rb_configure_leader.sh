@@ -664,6 +664,9 @@ mkdir -p /root/.chef
 
 # Customize client.rb
 sed -i "s/\HOSTNAME/$CLIENTNAME/g" /etc/chef/client.rb
+# No secrets on disk: Chef must not print diffs of changed files (logged) nor keep backups outside memory
+grep -q '^diff_disabled' /etc/chef/client.rb || echo 'diff_disabled true' >> /etc/chef/client.rb
+grep -q '^file_backup_path' /etc/chef/client.rb || echo 'file_backup_path "/run/chef-backup"' >> /etc/chef/client.rb
 sed -i "s|^chef_server_url .*|chef_server_url  \"https://erchef.service.$cdomain:4443/organizations/$CHEFORG\"|" /etc/chef/client.rb
 
 # Customize knife.rb
