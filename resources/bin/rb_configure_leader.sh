@@ -320,8 +320,10 @@ _RBEOF_
 
   #drill password token
   DRILL_SECRET="`< /dev/urandom tr -dc A-Za-z0-9 | head -c128 | sed 's/ //g'`"
-  seed drill <<-_RBEOF_
+  # Not a secret: it only guards a truststore of public certificates, so it stays in the data bag
+  cat > /var/chef/data/data_bag_encrypted/passwords/drill.json <<-_RBEOF_
 {
+  "id": "drill",
   "truststore_password": "$DRILL_SECRET"
 }
 _RBEOF_
