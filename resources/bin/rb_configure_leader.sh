@@ -635,6 +635,10 @@ echo "nginx['non_ssl_port'] = 4480" >> /etc/opscode/chef-server.rb
 
 # Chef server initial configuration
 e_title "Configuring Chef-Server"
+# chef-server-ctl runs its own Chef: keep secrets out of .install-chef-server.log (diffs) and its backups off disk
+for l in 'diff_disabled true' 'file_backup_path "/run/chef-backup"'; do
+  grep -qxF "$l" /opt/opscode/embedded/cookbooks/solo.rb || echo "$l" >> /opt/opscode/embedded/cookbooks/solo.rb
+done
 chef_server_ctl reconfigure --chef-license=accept | tee -a /root/.install-chef-server.log
 
 # TODO: check if this is the way or file acls
