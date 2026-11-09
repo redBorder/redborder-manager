@@ -81,8 +81,9 @@ function configure_sensor_nodes(){
 _RBEOF2_
 }
 
-# Service passwords go to OpenBao, not to data bags: they wait in tmpfs (root only) until
-# 'rb_openbao init' imports and wipes them in the first Chef run.
+# Secret fields of service passwords go to OpenBao, not to data bags (the non-secret fields, e.g.
+# username or port, stay there). They wait in tmpfs (root only) until 'rb_openbao init' imports and
+# wipes them in the first Chef run.
 function seed(){
   ( umask 077; mkdir -p /run/rb_openbao/seed && cat > /run/rb_openbao/seed/$1.json )
 }
@@ -202,57 +203,77 @@ _RBEOF_
 }
 _RBEOF_
 
-  seed vrrp <<-_RBEOF_
+  cat > /var/chef/data/data_bag_encrypted/passwords/vrrp.json <<-_RBEOF_
 {
   "id": "vrrp",
   "username": "vrrp",
-  "start_id": "$(( ( RANDOM % 191 ) + 10 ))",
+  "start_id": "$(( ( RANDOM % 191 ) + 10 ))"
+}
+_RBEOF_
+  seed vrrp <<-_RBEOF_
+{
   "pass": "$VRRPPASS"
 }
 _RBEOF_
 
   # DB druid passwords
-  seed db_druid <<-_RBEOF_
+  cat > /var/chef/data/data_bag_encrypted/passwords/db_druid.json <<-_RBEOF_
 {
   "id": "db_druid",
   "username": "druid",
   "database": "druid",
   "hostname": "$OPSCODE_DBHOST",
-  "port": "$OPSCODE_DBPORT",
+  "port": "$OPSCODE_DBPORT"
+}
+_RBEOF_
+  seed db_druid <<-_RBEOF_
+{
   "pass": "$DRUIDDBPASS"
 }
 _RBEOF_
 
   # DB redborder passwords
-  seed db_redborder <<-_RBEOF_
+  cat > /var/chef/data/data_bag_encrypted/passwords/db_redborder.json <<-_RBEOF_
 {
   "id": "db_redborder",
   "username": "redborder",
   "database": "redborder",
   "hostname": "$OPSCODE_DBHOST",
-  "port": "$OPSCODE_DBPORT",
+  "port": "$OPSCODE_DBPORT"
+}
+_RBEOF_
+  seed db_redborder <<-_RBEOF_
+{
   "pass": "$REDBORDERDBPASS"
 }
 _RBEOF_
 
   # DB radius passwords
-  seed db_radius <<- _RBEOF2_
+  cat > /var/chef/data/data_bag_encrypted/passwords/db_radius.json <<-_RBEOF2_
 {
   "id": "db_radius",
   "username": "radius",
   "database": "radius",
   "hostname": "$OPSCODE_DBHOST",
-  "port": "$OPSCODE_DBPORT",
+  "port": "$OPSCODE_DBPORT"
+}
+_RBEOF2_
+  seed db_radius <<-_RBEOF2_
+{
   "pass": "$RADIUSPASS"
 }
 _RBEOF2_
 
   # Vault passwords
-  seed vault <<-_RBEOF_
+  cat > /var/chef/data/data_bag_encrypted/passwords/vault.json <<-_RBEOF_
 {
   "id": "vault",
-  "hash_key": "$HASH_KEY",
   "hash_function": "$HASH_FUNCTION"
+}
+_RBEOF_
+  seed vault <<-_RBEOF_
+{
+  "hash_key": "$HASH_KEY"
 }
 _RBEOF_
 
@@ -291,7 +312,6 @@ _RBEOF_
   WEBISECRET="`< /dev/urandom tr -dc A-Za-z0-9 | head -c128 | sed 's/ //g'`"
   seed webui_secret <<-_RBEOF_
 {
-  "id": "webui_secret",
   "secret": "$WEBISECRET"
 }
 _RBEOF_
@@ -302,7 +322,6 @@ _RBEOF_
   DRILL_SECRET="`< /dev/urandom tr -dc A-Za-z0-9 | head -c128 | sed 's/ //g'`"
   seed drill <<-_RBEOF_
 {
-  "id": "drill",
   "truststore_password": "$DRILL_SECRET"
 }
 _RBEOF_
@@ -310,13 +329,17 @@ _RBEOF_
   #airflow password token
   AIRFLOW_USER="airflow"
   AIRFLOW_SECRET="`< /dev/urandom tr -dc A-Za-z0-9 | head -c32 | sed 's/ //g'`"
-  seed db_airflow <<-_RBEOF_
+  cat > /var/chef/data/data_bag_encrypted/passwords/db_airflow.json <<-_RBEOF_
 {
   "id": "db_airflow",
   "user": "$AIRFLOW_USER",
   "database": "airflow",
   "hostname": "$OPSCODE_DBHOST",
-  "port": "$OPSCODE_DBPORT",
+  "port": "$OPSCODE_DBPORT"
+}
+_RBEOF_
+  seed db_airflow <<-_RBEOF_
+{
   "pass": "$AIRFLOW_SECRET"
 }
 _RBEOF_
