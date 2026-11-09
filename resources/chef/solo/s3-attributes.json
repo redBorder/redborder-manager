@@ -1,6 +1,9 @@
 {
-  "run_list" : [
+  "run_list": [
     "recipe[nginx::configure_solo]",
     "recipe[minio::configure_solo]"
-  ]
+  ],
+  "redborder": {
+    "openbao_secrets": true
+  }
 }
