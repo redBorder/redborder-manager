@@ -205,9 +205,9 @@ _RBEOF_
 
   # On-prem S3 (MinIO generated the keys): they are in OpenBao already (cookbook-minio seeded them), so
   # the data bag only keeps host, url and bucket. External S3 keys (rb_init_conf.yml) stay here (W2).
+  # The malware keys stay in rBglobal/malware-bucket: IPS sensors (snort) read them from there (sensor round).
   if [ -f /etc/redborder/s3_init_conf.yml ]; then
     sed -i '/"s3_access_key_id"\|"s3_secret_key_id"/d' /var/chef/data/data_bag/passwords/s3.json
-    sed -i '/"s3_malware_access_key_id"\|"s3_malware_secret_key_id"/d' /var/chef/data/data_bag/rBglobal/malware-bucket.json
   fi
 
   cat > /var/chef/data/data_bag_encrypted/passwords/vrrp.json <<-_RBEOF_
