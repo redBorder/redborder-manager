@@ -534,6 +534,9 @@ function configure_leader(){
   # The node key Chef creates at registration goes straight into memory (written through the symlink);
   # cookbook-rb-manager then hands it to OpenBao. The webui uses this key too (user webui).
   install -d -m 0711 /run/rb-secrets && install -d -m 0750 /run/rb-secrets/chef-client
+  # chef-client refuses to write its key through a symlink (O_NOFOLLOW): it uses the /run path directly;
+  # /etc/chef/client.pem is the symlink for everyone else (webui Chef API, scripts, Serf)
+  sed -i 's|^client_key .*|client_key       "/run/rb-secrets/chef-client/client.pem"|' /etc/chef/client.rb
   ln -sfn /run/rb-secrets/chef-client/client.pem /etc/chef/client.pem
   chef-client
   # Adding chef role to node
