@@ -1,0 +1,255 @@
+#!/usr/bin/env ruby
+# rb_openbao_migrate.rb: move the secrets of an existing manager into OpenBao, so it ends up like a new
+# install (passwords and keys only in OpenBao and /run, data bags without secret fields).
+#
+# Run as root, in an interactive terminal (it asks for the unseal key), after 'dnf update' from a repo with
+# the OpenBao packages. Single manager (leader) for now. Every step checks whether it was done already, so
+# it can be run again. Secret values are never printed: only names, counts and file paths.
+#
+# shortcut: no password rotation yet; the old values still sit in freed disk blocks of replaced files
+
+require 'chef'
+require 'json'
+require 'open3'
+require 'base64'
+require 'fileutils'
+require 'optparse'
+require 'etc'
+
+options = { yes: false, vacuum_journal: false }
+OptionParser.new do |opts|
+  opts.banner = 'Usage: rb_openbao_migrate.rb [--yes] [--vacuum-journal]'
+  opts.on('--yes', 'do not ask for confirmation before changing anything') { options[:yes] = true }
+  opts.on('--vacuum-journal', 'delete the systemd journal (binary, cannot be redacted; old Chef runs may have logged secrets)') do
+    options[:vacuum_journal] = true
+  end
+end.parse!
+
+DATA_BAG_SECRET = '/etc/chef/encrypted_data_bag_secret'.freeze
+CLIENT_KEY = '/etc/chef/client.pem'.freeze
+RUN_CLIENT_KEY = '/run/rb-secrets/chef-client/client.pem'.freeze
+RUN_DATA_BAG_SECRET = '/run/rb-secrets/chef-databag/encrypted_data_bag_secret'.freeze
+CERT_APPS = %w(s3 erchef http2k redborder-hub webui rb-aioutliers).freeze
+LOG_FILE = /\A(\/var\/log\/|\/root\/\.install-.*\.log\z)/
+
+def step(msg)
+  puts "\n== #{msg}"
+end
+
+def die(msg)
+  abort "ERROR: #{msg}"
+end
+
+die 'run as root' unless Process.uid.zero?
+# The chef-client service is stopped while things move; always start it again, also after an error
+at_exit { system('systemctl start chef-client') if $chef_stopped }
+die 'run in an interactive terminal (the unseal key is asked)' unless $stdin.tty?
+die '/usr/bin/rb_openbao not found: dnf update from the repo with the OpenBao packages first' unless File.executable?('/usr/bin/rb_openbao')
+
+Chef::Config.from_file('/etc/chef/client.rb')
+Chef::Config[:node_name] = 'admin'
+Chef::Config[:client_key] = '/etc/chef/admin.pem'
+Chef::Config[:http_retry_count] = 5
+Chef::Log.level = :warn
+host = `hostname -s`.strip
+webui_group = (Etc.getgrnam('webui') rescue nil) ? 'webui' : 'root'
+
+##########################
+# 1. OpenBao initialised
+##########################
+step 'OpenBao'
+status = JSON.parse(`BAO_ADDR=unix:///run/openbao/openbao.sock /usr/bin/bao status -format=json 2>/dev/null`) rescue nil
+die 'OpenBao does not answer on /run/openbao/openbao.sock: run chef-client first (the update configures it)' unless status
+unless status['initialized']
+  puts 'Not initialised yet: initialising (as on a new install)'
+  system('/usr/bin/rb_openbao', 'init') || die('rb_openbao init failed')
+  puts 'Save the unseal key now (it is needed for the import below and after every reboot):'
+  system('/usr/bin/rb_openbao', 'show-key') || die('rb_openbao show-key failed: run it, then this script again')
+  status = JSON.parse(`BAO_ADDR=unix:///run/openbao/openbao.sock /usr/bin/bao status -format=json 2>/dev/null`)
+end
+die 'OpenBao is sealed: run rb_openbao unseal first' if status['sealed']
+puts 'initialised and unsealed'
+
+################################
+# 2. Collect the old secrets
+################################
+step 'Reading secrets from data bags and /etc/chef'
+secret = File.exist?(DATA_BAG_SECRET) ? Chef::EncryptedDataBagItem.load_secret(DATA_BAG_SECRET) : nil
+items = {} # "bag/id" => [data hash, encrypted?]
+load_item = lambda do |bag, id|
+  key = "#{bag}/#{id}"
+  return items[key] if items.key?(key)
+  raw = Chef::DataBagItem.load(bag, id).raw_data
+  encrypted = raw.values.any? { |v| v.is_a?(Hash) && v.key?('encrypted_data') }
+  items[key] = [encrypted ? Chef::EncryptedDataBagItem.new(raw, secret).to_hash : raw.to_hash, encrypted]
+rescue Net::HTTPClientException, Net::HTTPServerException
+  items[key] = nil
+end
+
+found = {} # OpenBao KV path => fields
+add = lambda do |path, fields|
+  fields = fields.reject { |_, v| v.nil? || v.to_s.empty? }
+  found[path] = fields unless fields.empty?
+end
+
+(d, = load_item.call('passwords', 'redis')) && add.call('redis', 'pass' => d['pass'])
+%w(db_redborder db_druid db_radius db_airflow vrrp).each do |i|
+  (d, = load_item.call('passwords', i)) && add.call(i, 'pass' => d['pass'])
+end
+(d, = load_item.call('passwords', 'webui_secret')) && add.call('webui_secret', 'secret' => d['secret'])
+ext, = load_item.call('rBglobal', 'external_services')
+onprem_s3 = ext && ext['s3'] == 'onpremise'
+if onprem_s3 && (d, = load_item.call('passwords', 's3'))
+  add.call('s3', 's3_access_key_id' => d['s3_access_key_id'], 's3_secret_key_id' => d['s3_secret_key_id'])
+end
+if (d, = load_item.call('rBglobal', 'malware-bucket'))
+  add.call('s3_malware', 's3_malware_access_key_id' => d['s3_malware_access_key_id'],
+                         's3_malware_secret_key_id' => d['s3_malware_secret_key_id'])
+end
+CERT_APPS.each do |app|
+  (d, = load_item.call('certs', app)) && d["#{app}_key"] &&
+    add.call("cert_#{app}", 'key' => Base64.urlsafe_decode64(d["#{app}_key"]))
+end
+(d, = load_item.call('certs', 'rsa_pem')) && add.call('cert_rsa', 'key' => d['private_rsa'])
+if File.file?(CLIENT_KEY) && !File.symlink?(CLIENT_KEY)
+  add.call("cert_chef_client_#{host}", 'key' => File.read(CLIENT_KEY))
+end
+if File.file?(DATA_BAG_SECRET) && !File.symlink?(DATA_BAG_SECRET)
+  add.call('cert_data_bag_secret', 'key' => File.read(DATA_BAG_SECRET))
+end
+
+if found.empty?
+  puts 'Nothing left in the old places (migrated already)'
+else
+  puts "Found #{found.size} secrets: #{found.keys.sort.join(', ')}"
+  unless options[:yes]
+    print "\nImport them into OpenBao and switch this install to OpenBao secrets? [y/N] "
+    die 'aborted, nothing changed' unless $stdin.gets.to_s.strip.casecmp?('y')
+  end
+
+  ######################
+  # 3. Into OpenBao
+  ######################
+  # A chef-client run in the middle (old mode, fields already gone) would render empty passwords
+  system('systemctl stop chef-client') && ($chef_stopped = true)
+  step 'Importing into OpenBao'
+  out, st = Open3.capture2('/usr/bin/rb_openbao', 'import', stdin_data: found.to_json)
+  puts out
+  die 'rb_openbao import failed: nothing else was changed' unless st.success?
+end
+
+#############################################################
+# 4. The switch first: OpenBao mode ignores the old fields
+#############################################################
+system('systemctl stop chef-client') && ($chef_stopped = true)
+step 'Switching to OpenBao secrets'
+flag = Chef::DataBagItem.new
+flag.data_bag('rBglobal')
+flag.raw_data = { 'id' => 'openbao', 'secrets' => true }
+flag.save
+puts '  rBglobal/openbao: secrets = true'
+
+#######################################
+# 5. Data bags without secret fields
+#######################################
+step 'Removing secret fields from the data bags'
+save_item = lambda do |bag, id, data, encrypted|
+  item = Chef::DataBagItem.new
+  item.data_bag(bag)
+  item.raw_data = encrypted ? Chef::EncryptedDataBagItem.encrypt_data_bag_item(data, secret) : data
+  item.save
+  puts "  #{bag}/#{id}: secret fields removed"
+end
+delete_item = lambda do |bag, id|
+  next unless items["#{bag}/#{id}"] || (load_item.call(bag, id) rescue nil)
+  Chef::DataBagItem.new.destroy(bag, id)
+  puts "  #{bag}/#{id}: deleted"
+end
+strip_fields = lambda do |bag, id, fields|
+  d, enc = load_item.call(bag, id)
+  next unless d && fields.any? { |f| d.key?(f) }
+  save_item.call(bag, id, d.reject { |k, _| fields.include?(k) }, enc)
+end
+
+delete_item.call('passwords', 'redis')
+delete_item.call('passwords', 'webui_secret')
+%w(db_redborder db_druid db_radius db_airflow vrrp).each { |i| strip_fields.call('passwords', i, %w(pass)) }
+strip_fields.call('passwords', 's3', %w(s3_access_key_id s3_secret_key_id)) if onprem_s3
+# rBglobal/malware-bucket keeps its keys: IPS sensors (snort) read them from there
+CERT_APPS.each { |app| strip_fields.call('certs', app, ["#{app}_key"]) }
+delete_item.call('certs', 'rsa_pem')
+delete_item.call('certs', 'nginx') # unused, held an unencrypted private key
+
+################################################
+# 6. Chef's own keys into /run
+################################################
+step 'Chef keys into /run'
+
+move_to_run = lambda do |etc_path, run_path|
+  next if File.symlink?(etc_path) || !File.file?(etc_path)
+  FileUtils.mkdir_p('/run/rb-secrets')
+  File.chmod(0o711, '/run/rb-secrets')
+  FileUtils.mkdir_p(File.dirname(run_path), mode: 0o750)
+  FileUtils.chown('root', webui_group, File.dirname(run_path))
+  File.open(run_path, File::WRONLY | File::CREAT | File::TRUNC, 0o640) { |f| f.write(File.read(etc_path)) }
+  FileUtils.chown('root', webui_group, run_path)
+  system('shred', '-u', etc_path) || die("could not shred #{etc_path}")
+  File.symlink(run_path, etc_path)
+  puts "  #{etc_path} -> #{run_path}"
+end
+move_to_run.call(CLIENT_KEY, RUN_CLIENT_KEY)
+move_to_run.call(DATA_BAG_SECRET, RUN_DATA_BAG_SECRET)
+# chef-client refuses to write or read its key through a symlink: point it at /run directly
+client_rb = File.read('/etc/chef/client.rb')
+unless client_rb.include?(RUN_CLIENT_KEY)
+  File.write('/etc/chef/client.rb', client_rb.sub(/^client_key .*$/, %(client_key       "#{RUN_CLIENT_KEY}")))
+  puts "  client.rb: client_key #{RUN_CLIENT_KEY}"
+end
+
+#################################################
+# 7. Chef: every service switches to /run files
+#################################################
+step 'Running chef-client twice (output in /root/.openbao-migrate-chef.log)'
+2.times do |i|
+  ok = system("chef-client --no-color >> /root/.openbao-migrate-chef.log 2>&1")
+  puts "  run #{i + 1}: #{ok ? 'ok' : 'FAILED (see the log)'}"
+end
+system('systemctl start chef-client')
+
+#########################################################
+# 8. Cleanup: scan knows every value now (all in OpenBao)
+#########################################################
+step 'Cleanup'
+scan, = Open3.capture2e('/usr/bin/rb_openbao', 'scan')
+files = scan.lines.grep_v(/\Aknown: /).filter_map { |l| l[/\A(\/[^:]+): contains /, 1] }.uniq
+values = found.values.flat_map(&:values).map(&:to_s).select { |v| v.length >= 8 }
+values += found.values.flat_map(&:values).map(&:to_s).select { |v| v.include?("\n") }.flat_map { |v| v.lines.map(&:strip) }.select { |v| v.length >= 16 }
+values = values.uniq
+others = []
+files.each do |f|
+  if f !~ LOG_FILE || f.end_with?('.gz')
+    others << f
+    next
+  end
+  data = File.binread(f)
+  values.each { |v| data = data.gsub(v.b, '<redacted>'.b) }
+  stat = File.stat(f)
+  tmp = "#{f}.rb_openbao_redact"
+  File.binwrite(tmp, data)
+  File.chown(stat.uid, stat.gid, tmp)
+  File.chmod(stat.mode & 0o7777, tmp)
+  File.rename(tmp, f)
+  puts "  redacted: #{f}"
+end
+others.each { |f| puts "  STILL CONTAINS A SECRET (check by hand): #{f}" }
+
+if options[:vacuum_journal]
+  system('journalctl --rotate >/dev/null && journalctl --vacuum-time=1s >/dev/null')
+  puts '  journal deleted'
+else
+  puts '  journal kept (binary, cannot be redacted; --vacuum-journal deletes it)'
+end
+
+step 'Result'
+puts `/usr/bin/rb_openbao scan 2>&1`.lines.grep_v(/\Aknown: /).join
+puts "\nDone. Next: reboot, then 'rb_openbao unseal'. Password rotation is a separate step (not done yet)."
