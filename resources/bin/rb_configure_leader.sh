@@ -98,7 +98,14 @@ function configure_dataBags(){
 
   # Data bag encrypted key
   [ "x$DATABAGKEY" == "x" ] && DATABAGKEY="`< /dev/urandom tr -dc A-Za-z0-9 | head -c128 | sed 's/ //g'`"
-  echo $DATABAGKEY > /etc/chef/encrypted_data_bag_secret
+  # Data bag key only in memory: /etc/chef/encrypted_data_bag_secret is a symlink (the upload below, Serf
+  # queries and sensor registration read it through it); 'rb_openbao init' imports it into OpenBao.
+  install -d -m 0711 /run/rb-secrets && install -d -m 0750 -g webui /run/rb-secrets/chef-databag
+  ( umask 027; echo "$DATABAGKEY" > /run/rb-secrets/chef-databag/encrypted_data_bag_secret )
+  chgrp webui /run/rb-secrets/chef-databag/encrypted_data_bag_secret
+  ln -sfn /run/rb-secrets/chef-databag/encrypted_data_bag_secret /etc/chef/encrypted_data_bag_secret
+  ( umask 077; mkdir -p /run/rb_openbao/seed
+    ruby -rjson -e 'print({ "key" => File.read(ARGV[0]) }.to_json)' /run/rb-secrets/chef-databag/encrypted_data_bag_secret > /run/rb_openbao/seed/cert_data_bag_secret.json )
 
   # Chef middleware configurations
   OCID_DBCFG="/opt/opscode/embedded/service/oc_id/config/database.yml"
@@ -523,12 +530,16 @@ function configure_leader(){
   $RBBIN/rb_upload_cookbooks.sh
 
   e_title "Registering chef-client ..."
+  # The node key Chef creates at registration goes straight into memory (written through the symlink);
+  # cookbook-rb-manager then hands it to OpenBao. The webui uses this key too (user webui).
+  install -d -m 0711 /run/rb-secrets && install -d -m 0750 -g webui /run/rb-secrets/chef-client
+  ln -sfn /run/rb-secrets/chef-client/client.pem /etc/chef/client.pem
   chef-client
   # Adding chef role to node
   knife node -c /root/.chef/knife.rb run_list add $CLIENTNAME "role[manager]"
   knife node -c /root/.chef/knife.rb run_list add $CLIENTNAME "role[$CLIENTNAME]"
-  # Set client.pem as readable
-  chmod a+r /etc/chef/client.pem
+  # Readable for the webui (Chef API), not for everyone
+  chgrp webui /run/rb-secrets/chef-client/client.pem && chmod 0640 /run/rb-secrets/chef-client/client.pem
 
   # MANAGER MODES
   e_title "Configuring manager mode"
