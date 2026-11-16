@@ -100,10 +100,13 @@ function configure_dataBags(){
   [ "x$DATABAGKEY" == "x" ] && DATABAGKEY="`< /dev/urandom tr -dc A-Za-z0-9 | head -c128 | sed 's/ //g'`"
   # Data bag key only in memory: /etc/chef/encrypted_data_bag_secret is a symlink (the upload below, Serf
   # queries and sensor registration read it through it); 'rb_openbao init' imports it into OpenBao.
-  # root only for now: the webui group does not exist yet (the webui is installed by a later Chef run,
-  # which also gives the webui read access)
-  install -d -m 0711 /run/rb-secrets && install -d -m 0750 /run/rb-secrets/chef-databag
-  ( umask 077; echo "$DATABAGKEY" > /run/rb-secrets/chef-databag/encrypted_data_bag_secret )
+  # The webui (user webui) reads this key and the Chef node key. Its package is installed later by Chef, so
+  # create its group now (the package's %pre keeps an existing group): the keys are root:webui 0640 from
+  # the start. Without this the webui's first db:seed (Chef API) fails and no admin user is created.
+  getent group webui >/dev/null || groupadd -r webui
+  install -d -m 0711 /run/rb-secrets && install -d -m 0750 -g webui /run/rb-secrets/chef-databag
+  ( umask 027; echo "$DATABAGKEY" > /run/rb-secrets/chef-databag/encrypted_data_bag_secret )
+  chgrp webui /run/rb-secrets/chef-databag/encrypted_data_bag_secret
   ln -sfn /run/rb-secrets/chef-databag/encrypted_data_bag_secret /etc/chef/encrypted_data_bag_secret
   ( umask 077; mkdir -p /run/rb_openbao/seed
     ruby -rjson -e 'print({ "key" => File.read(ARGV[0]) }.to_json)' /run/rb-secrets/chef-databag/encrypted_data_bag_secret > /run/rb_openbao/seed/cert_data_bag_secret.json )
@@ -533,7 +536,7 @@ function configure_leader(){
   e_title "Registering chef-client ..."
   # The node key Chef creates at registration goes straight into memory (written through the symlink);
   # cookbook-rb-manager then hands it to OpenBao. The webui uses this key too (user webui).
-  install -d -m 0711 /run/rb-secrets && install -d -m 0750 /run/rb-secrets/chef-client
+  install -d -m 0711 /run/rb-secrets && install -d -m 0750 -g webui /run/rb-secrets/chef-client
   # chef-client refuses to write its key through a symlink (O_NOFOLLOW): it uses the /run path directly;
   # /etc/chef/client.pem is the symlink for everyone else (webui Chef API, scripts, Serf)
   sed -i 's|^client_key .*|client_key       "/run/rb-secrets/chef-client/client.pem"|' /etc/chef/client.rb
@@ -542,8 +545,8 @@ function configure_leader(){
   # Adding chef role to node
   knife node -c /root/.chef/knife.rb run_list add $CLIENTNAME "role[manager]"
   knife node -c /root/.chef/knife.rb run_list add $CLIENTNAME "role[$CLIENTNAME]"
-  # Not readable for everyone any more; the webui gets read access once it is installed (cookbook-rb-manager)
-  chmod 0600 /run/rb-secrets/chef-client/client.pem
+  # Readable for the webui (Chef API, db:seed), not for everyone
+  chgrp webui /run/rb-secrets/chef-client/client.pem && chmod 0640 /run/rb-secrets/chef-client/client.pem
 
   # MANAGER MODES
   e_title "Configuring manager mode"
