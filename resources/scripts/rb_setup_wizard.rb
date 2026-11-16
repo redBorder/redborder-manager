@@ -470,30 +470,6 @@ unless yesno # yesno is "yes" -> true
     cancel_wizard
 end
 
-# A manager that joins an existing cluster needs the cluster's OpenBao unseal key (saved after the first
-# manager's install) to unlock its OpenBao during the install. Asked before the logged rb_init_conf run and
-# kept in memory only (/run): cookbook-openbao hands it to 'rb_openbao unseal', which wipes it. Not asked
-# for the first manager; a manager that turns out to be the leader wipes it (rb_configure_leader.sh).
-loop do
-    # dialog itself, the answer through a pipe: MRDialog#passwordbox writes the answer to a file in /tmp (disk)
-    r, w = IO.pipe
-    pid = Process.spawn('dialog', '--clear', '--insecure', '--title', 'OpenBao unseal key', '--output-fd', '3',
-                        '--passwordbox', "\nOnly when this manager JOINS an existing cluster: the OpenBao unseal key of the cluster\n(saved after the first manager's install).\n\nLeave empty for the first manager of a cluster. Without the key a joining manager\nstays locked until you run 'rb_openbao unseal' on it.", '14', '90', 3 => w)
-    w.close
-    key = r.read
-    r.close
-    Process.wait(pid)
-    break unless $?.success? # Cancel / Esc: no key
-    key = key.gsub(/\s+/, '').downcase
-    break if key.empty?
-    if key.match?(/\A\h{64}\z/)
-        Dir.mkdir('/run/rb_openbao', 0o700) unless Dir.exist?('/run/rb_openbao')
-        File.open('/run/rb_openbao/join_key', File::WRONLY | File::CREAT | File::TRUNC, 0o400) { |f| f.write(key) }
-        break
-    end
-    MRDialog.new.tap { |d| d.clear = true }.msgbox("That is not an OpenBao unseal key (64 hexadecimal characters, spaces allowed).", 7, 90)
-end
-
 File.open(CONFFILE, 'w') {|f| f.write general_conf.to_yaml } #Store
 
 #exec("#{ENV['RBBIN']}/rb_init_conf.sh")

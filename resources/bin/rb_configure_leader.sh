@@ -579,8 +579,6 @@ function configure_leader(){
   # OpenBao is installed by run 1/2. rb_openbao never prints the unseal key: this output is logged.
   # The key stays in /run until an operator runs 'rb_openbao show-key' (the setup wizard does it at the end).
   e_title "Initialising OpenBao"
-  # The leader starts a new cluster: a join key typed in the wizard is not needed
-  [ -f /run/rb_openbao/join_key ] && shred -u /run/rb_openbao/join_key
   /usr/bin/rb_openbao init 2>&1 | tee -a /root/.install-chef-client.log
 
   # Replace chef-server SV init scripts by systemd scripts
