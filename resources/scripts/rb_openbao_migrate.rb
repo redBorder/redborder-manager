@@ -219,6 +219,14 @@ unless client_rb.include?(RUN_CLIENT_KEY)
   File.write('/etc/chef/client.rb', client_rb.sub(/^client_key .*$/, %(client_key       "#{RUN_CLIENT_KEY}")))
   puts "  client.rb: client_key #{RUN_CLIENT_KEY}"
 end
+# Old S3 key copies: Chef renders them into /run below (cookbook-minio, rb-manager) and links them back;
+# chef-server-{s3,postgresql}.rb were only install inputs
+%w(/root/.s3cfg_initial /root/.s3cfg_malware_initial /root/.mcli/config.json /etc/redborder/s3_init_conf.yml
+   /etc/redborder/s3_malware_init_conf.yml /etc/redborder/chef-server-s3.rb /etc/redborder/chef-server-postgresql.rb).each do |f|
+  next if File.symlink?(f) || !File.file?(f)
+  system('shred', '-u', f) || die("could not shred #{f}")
+  puts "  shredded: #{f}"
+end
 
 #################################################
 # 7. Chef: every service switches to /run files

@@ -647,7 +647,7 @@ rb_init_chef
 echo "insecure_addon_compat false" >> /etc/opscode/chef-server.rb
 
 # Set chef-server.rb configuration file (S3), keys go to the secrets store below
-[ -f /etc/redborder/chef-server-s3.rb ] && grep -vE "access_key_id|secret_access_key" /etc/redborder/chef-server-s3.rb >> /etc/opscode/chef-server.rb
+[ -f /run/redborder/chef-server-s3.rb ] && grep -vE "access_key_id|secret_access_key" /run/redborder/chef-server-s3.rb >> /etc/opscode/chef-server.rb
 
 # Set chef-server.rb configuration file (postgresql) and obtain database credentials
 if [ -f /etc/redborder/chef-server-postgresql.rb ]; then
@@ -677,16 +677,16 @@ done
 if [ -f /etc/redborder/chef-server-postgresql.rb ]; then
   printf '%s\n%s\n' "$DB_ADMINPASS" "$DB_ADMINPASS" | chef_server_ctl set-db-superuser-password --yes
 fi
-if [ -f /etc/redborder/chef-server-s3.rb ]; then
+if [ -f /run/redborder/chef-server-s3.rb ]; then
   for k in access_key_id secret_access_key; do
-    v=$(sed -n "s/^bookshelf\['$k'\] = \"\(.*\)\"$/\1/p" /etc/redborder/chef-server-s3.rb)
+    v=$(sed -n "s/^bookshelf\['$k'\] = \"\(.*\)\"$/\1/p" /run/redborder/chef-server-s3.rb)
     printf '%s\n%s\n' "$v" "$v" | chef_server_ctl set-secret bookshelf $k
   done
   unset v
 fi
 chef_server_ctl reconfigure --chef-license=accept | tee -a /root/.install-chef-server.log
 # Only inputs for the steps above
-shred -u /etc/redborder/chef-server-s3.rb /etc/redborder/chef-server-postgresql.rb 2>/dev/null
+shred -u /run/redborder/chef-server-s3.rb /etc/redborder/chef-server-postgresql.rb 2>/dev/null
 
 # TODO: check if this is the way or file acls
 [ -f /etc/opscode/private-chef-secrets.json ] && chown opscode. /etc/opscode/private-chef-secrets.json

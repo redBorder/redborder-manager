@@ -41,8 +41,9 @@ unless s3_conf.nil?
   #  exit 1
   #end
 
-  # Create chef-server configuration file for S3
-  open("/etc/redborder/chef-server-s3.rb", "w", 0o600) { |f|
+  # Create chef-server configuration file for S3 (holds the keys: tmpfs only, rb_configure_leader shreds it)
+  Dir.mkdir('/run/redborder', 0o700) unless Dir.exist?('/run/redborder')
+  open("/run/redborder/chef-server-s3.rb", "w", 0o600) { |f|
     f.puts "bookshelf['enable'] = false"
     f.puts "bookshelf['vip'] = \"#{s3_endpoint}\""
     f.puts "bookshelf['external_url'] = \"https://#{s3_endpoint}\""
