@@ -195,8 +195,6 @@ _RBEOF_
   cat > /var/chef/data/data_bag/rBglobal/malware-bucket.json <<-_RBEOF_
 {
   "id": "malware-bucket", 
-  "s3_malware_access_key_id": "$S3_MALWARE_KEY",
-  "s3_malware_secret_key_id": "$S3_MALWARE_SECRET",
   "s3_malware_bucket": "$S3_MALWARE_BUCKET",
   "s3_malware_host": "$S3_MALWARE_HOST"
 }
@@ -218,7 +216,8 @@ _RBEOF_
 
   # On-prem S3 (MinIO generated the keys): they are in OpenBao already (cookbook-minio seeded them), so
   # the data bag only keeps host, url and bucket. External S3 keys (rb_init_conf.yml) stay here (W2).
-  # The malware keys stay in rBglobal/malware-bucket: IPS sensors (snort) read them from there (sensor round).
+  # The malware keys are not in rBglobal/malware-bucket: managers read them from OpenBao, IPS sensors from the
+  # chef-vault item malware_vault/keys (created after the upload below).
   if [ -f /etc/redborder/s3_init_conf.yml ]; then
     sed -i '/"s3_access_key_id"\|"s3_secret_key_id"/d' /var/chef/data/data_bag/passwords/s3.json
   fi
@@ -516,6 +515,8 @@ function configure_leader(){
   # Upload chef data (ROLES, DATA BAGS, ENVIRONMENTS ...)
   e_title "Uploading chef data (ROLES, DATA BAGS, ENVIRONMENTS ...)"
   $RBBIN/rb_upload_chef_data.sh -y
+  printf '{"s3_malware_access_key_id":"%s","s3_malware_secret_key_id":"%s"}' "$S3_MALWARE_KEY" "$S3_MALWARE_SECRET" \
+    | $RBBIN/rb_malware_vault.sh create >/dev/null || e_title "WARNING: could not create the malware vault (IPS malware upload)"
 
   # Delete encrypted data BAGS
   rm -rf /var/chef/data/data_bag_encrypted/*

@@ -176,7 +176,17 @@ delete_item.call('passwords', 'redis')
 delete_item.call('passwords', 'webui_secret')
 %w(db_redborder db_druid db_radius db_airflow vrrp).each { |i| strip_fields.call('passwords', i, %w(pass)) }
 strip_fields.call('passwords', 's3', %w(s3_access_key_id s3_secret_key_id)) if onprem_s3
-# rBglobal/malware-bucket keeps its keys: IPS sensors (snort) read them from there
+# rBglobal/malware-bucket: the keys move to the chef-vault item malware_vault/keys (IPS sensors read them there,
+# encrypted with their own client key); managers read them from OpenBao.
+if (d, = load_item.call('rBglobal', 'malware-bucket')) && d['s3_malware_secret_key_id']
+  keys = d.slice('s3_malware_access_key_id', 's3_malware_secret_key_id').to_json
+  _, st = Open3.capture2('/usr/lib/redborder/bin/rb_malware_vault.sh', 'create', stdin_data: keys)
+  if st.success?
+    strip_fields.call('rBglobal', 'malware-bucket', %w(s3_malware_access_key_id s3_malware_secret_key_id))
+  else
+    warn 'WARNING: could not create the malware vault: rBglobal/malware-bucket keeps its keys'
+  end
+end
 CERT_APPS.each { |app| strip_fields.call('certs', app, ["#{app}_key"]) }
 delete_item.call('certs', 'rsa_pem')
 delete_item.call('certs', 'nginx') # unused, held an unencrypted private key
