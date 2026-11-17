@@ -9,8 +9,10 @@ source $RBETC/rb_init_conf.conf
 # chef-server-ctl runs on the ruby embedded in chef-server (2.7). It must not
 # see the gems of the rvm ruby loaded by /etc/profile (ruby-3.4.11): their
 # native extensions are not compatible with it ("incompatible library version")
+# TMPDIR in /run: chef-server-ctl stages the secrets file and the pivotal key in temp files
 function chef_server_ctl() {
-  env -u GEM_HOME -u GEM_PATH -u GEM_ROOT -u RUBYOPT -u RUBYLIB -u BUNDLE_GEMFILE /usr/bin/chef-server-ctl "$@"
+  mkdir -p -m 0700 /run/chef-server-ctl
+  env -u GEM_HOME -u GEM_PATH -u GEM_ROOT -u RUBYOPT -u RUBYLIB -u BUNDLE_GEMFILE TMPDIR=/run/chef-server-ctl CHEF_LICENSE=accept /usr/bin/chef-server-ctl "$@"
 }
 
 function configure_db(){
@@ -639,12 +641,16 @@ yum install -y redborder-chef-server
 # Read S3 & Postgresql configuration
 rb_init_chef
 
-# Set chef-server.rb configuration file (S3)
-[ -f /etc/redborder/chef-server-s3.rb ] && cat /etc/redborder/chef-server-s3.rb >> /etc/opscode/chef-server.rb #&& rm -f /etc/redborder/chef-server-s3.rb
+# Chef server secrets only in its secrets store (private-chef-secrets.json): not in chef-server.rb,
+# chef-server-running.json or /opt/opscode/embedded/nodes, and no pivotal.pem/webui_priv.pem copies
+echo "insecure_addon_compat false" >> /etc/opscode/chef-server.rb
+
+# Set chef-server.rb configuration file (S3), keys go to the secrets store below
+[ -f /etc/redborder/chef-server-s3.rb ] && grep -vE "access_key_id|secret_access_key" /etc/redborder/chef-server-s3.rb >> /etc/opscode/chef-server.rb
 
 # Set chef-server.rb configuration file (postgresql) and obtain database credentials
 if [ -f /etc/redborder/chef-server-postgresql.rb ]; then
-  cat /etc/redborder/chef-server-postgresql.rb >> /etc/opscode/chef-server.rb
+  grep -v "db_superuser_password" /etc/redborder/chef-server-postgresql.rb >> /etc/opscode/chef-server.rb
   DB_ADMINUSER=$(cat /etc/redborder/chef-server-postgresql.rb | grep "db_superuser.]" | awk {'print $3'} | tr -d "\"")
   DB_ADMINPASS=$(cat /etc/redborder/chef-server-postgresql.rb | grep "db_superuser_password.]" | awk {'print $3'}| tr -d "\"")
   DB_HOST=$(cat /etc/redborder/chef-server-postgresql.rb | grep "vip.]" | awk {'print $3'}| tr -d "\"")
@@ -665,7 +671,21 @@ e_title "Configuring Chef-Server"
 for l in 'diff_disabled true' 'file_backup_path "/run/chef-backup"'; do
   grep -qxF "$l" /opt/opscode/embedded/cookbooks/solo.rb || echo "$l" >> /opt/opscode/embedded/cookbooks/solo.rb
 done
+# Secrets into the secrets store before the first reconfigure (it keeps existing ones), via env, not argv
+[ -s /etc/opscode/private-chef-secrets.json ] || install -m 0600 /dev/null /etc/opscode/private-chef-secrets.json
+if [ -f /etc/redborder/chef-server-postgresql.rb ]; then
+  printf '%s\n%s\n' "$DB_ADMINPASS" "$DB_ADMINPASS" | chef_server_ctl set-db-superuser-password --yes
+fi
+if [ -f /etc/redborder/chef-server-s3.rb ]; then
+  for k in access_key_id secret_access_key; do
+    v=$(sed -n "s/^bookshelf\['$k'\] = \"\(.*\)\"$/\1/p" /etc/redborder/chef-server-s3.rb)
+    printf '%s\n%s\n' "$v" "$v" | chef_server_ctl set-secret bookshelf $k
+  done
+  unset v
+fi
 chef_server_ctl reconfigure --chef-license=accept | tee -a /root/.install-chef-server.log
+# Only inputs for the steps above
+shred -u /etc/redborder/chef-server-s3.rb /etc/redborder/chef-server-postgresql.rb 2>/dev/null
 
 # TODO: check if this is the way or file acls
 [ -f /etc/opscode/private-chef-secrets.json ] && chown opscode. /etc/opscode/private-chef-secrets.json
