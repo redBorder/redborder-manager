@@ -6,7 +6,8 @@
 # the OpenBao packages. Single manager (leader) for now. Every step checks whether it was done already, so
 # it can be run again. Secret values are never printed: only names, counts and file paths.
 #
-# shortcut: no password rotation yet; the old values still sit in freed disk blocks of replaced files
+# The old values still sit in freed disk blocks of replaced files and in old logs: the last step rotates the
+# passwords rb_openbao can change (Redis, PostgreSQL users, webui_secret), so those copies are useless.
 
 require 'chef'
 require 'json'
@@ -250,6 +251,9 @@ else
   puts '  journal kept (binary, cannot be redacted; --vacuum-journal deletes it)'
 end
 
+step 'Rotating passwords (new values in OpenBao and in Redis/PostgreSQL; services restart within a minute)'
+puts '  rotation FAILED: fix the cause, then run: rb_openbao rotate --all' unless system('/usr/bin/rb_openbao', 'rotate', '--all')
+
 step 'Result'
 puts `/usr/bin/rb_openbao scan 2>&1`.lines.grep_v(/\Aknown: /).join
-puts "\nDone. Next: reboot, then 'rb_openbao unseal'. Password rotation is a separate step (not done yet)."
+puts "\nDone. Next: reboot, then 'rb_openbao unseal'. Still old values: vrrp, S3 keys, TLS keys, data bag key (see rb_openbao README, rotation)."
