@@ -70,6 +70,9 @@ unless status['initialized']
 end
 die 'OpenBao is sealed: run rb_openbao unseal first' if status['sealed']
 puts 'initialised and unsealed'
+# Initialised by an older rb_openbao: create what newer versions generate (e.g. db_rep, the PostgreSQL
+# replication password the next chef-client runs set on the role). Never changes an existing value.
+system('/usr/bin/rb_openbao', 'setup') || die('rb_openbao setup failed')
 
 ################################
 # 2. Collect the old secrets
