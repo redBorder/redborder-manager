@@ -6,13 +6,9 @@ source /etc/profile
 source $RBLIB/rb_manager_functions.sh
 source $RBETC/rb_init_conf.conf
 
-# chef-server-ctl runs on the ruby embedded in chef-server (2.7). It must not
-# see the gems of the rvm ruby loaded by /etc/profile (ruby-3.4.11): their
-# native extensions are not compatible with it ("incompatible library version")
-# TMPDIR in /run: chef-server-ctl stages the secrets file and the pivotal key in temp files
+# chef-server-ctl without the rvm gems, temp files in /run, secrets file from OpenBao once it is there
 function chef_server_ctl() {
-  mkdir -p -m 0700 /run/chef-server-ctl
-  env -u GEM_HOME -u GEM_PATH -u GEM_ROOT -u RUBYOPT -u RUBYLIB -u BUNDLE_GEMFILE TMPDIR=/run/chef-server-ctl CHEF_LICENSE=accept /usr/bin/chef-server-ctl "$@"
+  $RBBIN/rb_chef_server_ctl "$@"
 }
 
 function configure_db(){
@@ -701,6 +697,10 @@ chef_server_ctl user-create $CHEFUSER $CHEFUSER $CHEFUSER $CHEFUSER@$cdomain \'$
 # Chef organization creation
 # $ chef-server-ctl org-create short_name 'full_organization_name' --association_user user_name --filename ORGANIZATION-validator.pem
 chef_server_ctl org-create $CHEFORG \'$CHEFORG\' --association_user $CHEFUSER --filename /etc/opscode/$CHEFORG-validator.pem
+
+# The Chef server secrets file goes to OpenBao ('rb_openbao init' imports it). The agent renders it into /run
+# and the next Chef run shreds this copy (cookbook-chef-server).
+ruby -rjson -e 'print({ "secrets_json" => File.read(ARGV[0]) }.to_json)' /etc/opscode/private-chef-secrets.json | seed chef_server
 
 # Copy and create certs
 [ ! -f /etc/chef/$CHEFUSER.pem ] && cp /etc/opscode/$CHEFUSER.pem /etc/chef

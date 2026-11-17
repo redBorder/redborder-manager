@@ -30,6 +30,7 @@ DATA_BAG_SECRET = '/etc/chef/encrypted_data_bag_secret'.freeze
 CLIENT_KEY = '/etc/chef/client.pem'.freeze
 RUN_CLIENT_KEY = '/run/rb-secrets/chef-client/client.pem'.freeze
 RUN_DATA_BAG_SECRET = '/run/rb-secrets/chef-databag/encrypted_data_bag_secret'.freeze
+CHEF_SERVER_SECRETS = '/etc/opscode/private-chef-secrets.json'.freeze
 CERT_APPS = %w(s3 erchef http2k redborder-hub webui rb-aioutliers).freeze
 LOG_FILE = /\A(\/var\/log\/|\/root\/\.install-.*\.log\z)/
 
@@ -120,6 +121,13 @@ if File.file?(CLIENT_KEY) && !File.symlink?(CLIENT_KEY)
 end
 if File.file?(DATA_BAG_SECRET) && !File.symlink?(DATA_BAG_SECRET)
   add.call('cert_data_bag_secret', 'key' => File.read(DATA_BAG_SECRET))
+end
+
+# Chef server secrets file (veil): from the manager that runs the Chef server. Chef renders it into /run
+# and shreds this copy (cookbook-chef-server); the services keep running with the same content.
+chef_server_here = system('systemctl -q is-enabled opscode-erchef')
+if File.file?(CHEF_SERVER_SECRETS) && chef_server_here
+  add.call('chef_server', 'secrets_json' => File.read(CHEF_SERVER_SECRETS))
 end
 
 if found.empty?
@@ -219,6 +227,11 @@ unless client_rb.include?(RUN_CLIENT_KEY)
   File.write('/etc/chef/client.rb', client_rb.sub(/^client_key .*$/, %(client_key       "#{RUN_CLIENT_KEY}")))
   puts "  client.rb: client_key #{RUN_CLIENT_KEY}"
 end
+# Another manager's own Chef server secrets file: generated when its (stopped) Chef server was installed, unused
+if File.file?(CHEF_SERVER_SECRETS) && !chef_server_here && !system('systemctl -q is-active opscode-erchef')
+  system('shred', '-u', CHEF_SERVER_SECRETS) || die("could not shred #{CHEF_SERVER_SECRETS}")
+  puts "  shredded (unused here): #{CHEF_SERVER_SECRETS}"
+end
 # Old S3 key copies: Chef renders them into /run below (cookbook-minio, rb-manager) and links them back;
 # chef-server-{s3,postgresql}.rb were only install inputs
 %w(/root/.s3cfg_initial /root/.s3cfg_malware_initial /root/.mcli/config.json /etc/redborder/s3_init_conf.yml
@@ -244,6 +257,7 @@ system('systemctl start chef-client')
 step 'Cleanup'
 scan, = Open3.capture2e('/usr/bin/rb_openbao', 'scan')
 files = scan.lines.grep_v(/\Aknown: /).filter_map { |l| l[/\A(\/[^:]+): contains /, 1] }.uniq
+found.delete('chef_server') # a whole JSON file: its lines are not values to redact in logs
 values = found.values.flat_map(&:values).map(&:to_s).select { |v| v.length >= 8 }
 values += found.values.flat_map(&:values).map(&:to_s).select { |v| v.include?("\n") }.flat_map { |v| v.lines.map(&:strip) }.select { |v| v.length >= 16 }
 values = values.uniq
