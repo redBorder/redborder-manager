@@ -552,6 +552,10 @@ function configure_leader(){
   # logged output: the unseal key stays in /run until 'rb_openbao show-key'
   e_title "Initialising OpenBao"
   /usr/bin/rb_openbao init 2>&1 | tee -a /root/.install-chef-client.log
+  if [ ${PIPESTATUS[0]} -ne 0 ]; then
+    e_title "ERROR: OpenBao initialisation failed, aborting install (see /root/.install-chef-client.log)"
+    exit 1
+  fi
 
   # Replace chef-server SV init scripts by systemd scripts
   chef_server_ctl graceful-kill &>/dev/null
