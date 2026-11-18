@@ -27,6 +27,8 @@ CLIENT_KEY = '/etc/chef/client.pem'.freeze
 RUN_CLIENT_KEY = '/run/rb-secrets/chef-client/client.pem'.freeze
 RUN_DATA_BAG_SECRET = '/run/rb-secrets/chef-databag/encrypted_data_bag_secret'.freeze
 CHEF_SERVER_SECRETS = '/etc/opscode/private-chef-secrets.json'.freeze
+CHEF_SERVER_RB = '/etc/opscode/chef-server.rb'.freeze
+CHEF_SERVER_RB_SECRET = /^(bookshelf\['(access_key_id|secret_access_key)'\]|postgresql\['db_superuser_password'\])\s*=/.freeze
 CERT_APPS = %w(s3 erchef http2k redborder-hub webui rb-aioutliers).freeze
 LOG_FILE = /\A(\/var\/log\/|\/root\/\.install-.*\.log\z)/
 
@@ -137,6 +139,35 @@ else
   ######################
   # A chef-client run in the middle (old mode, fields already gone) would render empty passwords
   system('systemctl stop chef-client') && ($chef_stopped = true)
+
+  # old installers appended the S3 keys and the DB superuser password to chef-server.rb
+  chef_server_rb = File.file?(CHEF_SERVER_RB) ? File.read(CHEF_SERVER_RB) : ''
+  if chef_server_here && (chef_server_rb.match?(CHEF_SERVER_RB_SECRET) || !chef_server_rb.include?('insecure_addon_compat false'))
+    step 'Chef server secrets out of chef-server.rb'
+    value = ->(attr, key) { chef_server_rb[/^#{attr}\['#{key}'\]\s*=\s*["']([^"']*)["']/, 1] }
+    ctl = '/usr/lib/redborder/bin/rb_chef_server_ctl'
+    # the secret goes to its prompt, which reads it twice; never argv or env
+    ctl_stdin = lambda do |secret, *args|
+      IO.popen([ctl, *args], 'w', out: File::NULL) { |io| io.write("#{secret}\n#{secret}\n") }
+      $?.success?
+    end
+    keys = %w[access_key_id secret_access_key].to_h { |k| [k, value.call('bookshelf', k)] }
+    if keys.values.all?
+      keys.all? { |k, v| ctl_stdin.call(v, 'set-secret', 'bookshelf', k) } ||
+        die('chef-server-ctl set-secret bookshelf failed: nothing else was changed')
+    end
+    if (pass = value.call('postgresql', 'db_superuser_password'))
+      ctl_stdin.call(pass, 'set-db-superuser-password', '--yes') ||
+        die('chef-server-ctl set-db-superuser-password failed: nothing else was changed')
+    end
+    kept = chef_server_rb.lines.reject { |l| l.match?(CHEF_SERVER_RB_SECRET) || l.start_with?('insecure_addon_compat') }
+    File.write(CHEF_SERVER_RB, "insecure_addon_compat false\n#{kept.join}")
+    system("#{ctl} reconfigure --chef-license=accept >> /root/.openbao-migrate-chef.log 2>&1") ||
+      die('chef-server-ctl reconfigure failed (see /root/.openbao-migrate-chef.log)')
+    puts '  chef-server.rb: secret lines removed, insecure_addon_compat false, values in the secrets file'
+    found['chef_server'] = { 'secrets_json' => File.read(CHEF_SERVER_SECRETS) }
+  end
+
   step 'Importing into OpenBao'
   out, st = Open3.capture2('/usr/bin/rb_openbao', 'import', stdin_data: found.to_json)
   puts out
@@ -258,14 +289,14 @@ files.each do |f|
     others << f
     next
   end
-  data = File.binread(f)
-  values.each { |v| data = data.gsub(v.b, '<redacted>'.b) }
-  stat = File.stat(f)
-  tmp = "#{f}.rb_openbao_redact"
-  File.binwrite(tmp, data)
-  File.chown(stat.uid, stat.gid, tmp)
-  File.chmod(stat.mode & 0o7777, tmp)
-  File.rename(tmp, f)
+  # in place: the daemons writing to it keep the same inode
+  File.open(f, 'r+b') do |io|
+    data = io.read
+    values.each { |v| data = data.gsub(v.b, '<redacted>'.b) }
+    io.rewind
+    io.write(data)
+    io.truncate(io.pos)
+  end
   puts "  redacted: #{f}"
 end
 others.each { |f| puts "  STILL CONTAINS A SECRET (check by hand): #{f}" }
