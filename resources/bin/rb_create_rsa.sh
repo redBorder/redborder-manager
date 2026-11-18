@@ -18,6 +18,8 @@ do
     o) OPENBAO=1;;
   esac
 done
+# OpenBao mode (the agent renders the key): never write it to disk, whatever the caller passed (the webui uses -f)
+[ -f /etc/openbao-agent.d/root-rsa.hcl ] && OPENBAO=1
 
 if [ $OPENBAO -eq 1 ]; then
   T=$(mktemp -d /run/rb_openbao_rsa.XXXXXX) # tmpfs
