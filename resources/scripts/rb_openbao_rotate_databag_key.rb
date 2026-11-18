@@ -190,7 +190,8 @@ rescue StandardError => e
     FileUtils.rm_f(STATE)
     die 'rolled back: the old key is active again'
   rescue StandardError => e2
-    die "rollback failed (#{e2.message}): run this script again, it finishes the rotation from #{STATE}"
+    stopped.clear
+    die "rollback failed (#{e2.message}): chef-client stays stopped on every manager; run this script again, it finishes the rotation from #{STATE}"
   end
 end
 FileUtils.rm_f(STATE)
