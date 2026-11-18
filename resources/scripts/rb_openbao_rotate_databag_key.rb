@@ -56,10 +56,12 @@ rescue StandardError
   nil
 end
 
-# "bag/id" => raw item, only items with encrypted fields
+# "bag/id" => raw item, only items with encrypted fields; chef-vault items (with an "<id>_keys" item) use their own keys
 def encrypted_items
   Chef::DataBag.list.keys.sort.each_with_object({}) do |bag, h|
-    Chef::DataBag.load(bag).keys.sort.each do |id|
+    ids = Chef::DataBag.load(bag).keys
+    ids.sort.each do |id|
+      next if ids.include?("#{id}_keys")
       raw = Chef::DataBagItem.load(bag, id).raw_data
       h["#{bag}/#{id}"] = raw if raw.values.any? { |v| v.is_a?(Hash) && v.key?('encrypted_data') }
     end
