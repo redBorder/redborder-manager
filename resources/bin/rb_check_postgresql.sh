@@ -9,7 +9,7 @@ PGUSER="rep"
 PGMASTERUSER="postgres"
 PGPORT=5432
 DATABASE="postgres"
-# The primary checks rep's password (pg_hba.conf): Consul runs this as root, the password is in postgres' pgpass
+# Consul runs this as root; rep's password is in postgres' pgpass
 export PGPASSFILE=/var/lib/pgsql/.pgpass
 
 TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")

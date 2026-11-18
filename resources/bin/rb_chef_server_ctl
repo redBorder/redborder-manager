@@ -1,10 +1,7 @@
 #!/bin/bash
 # chef-server-ctl for redborder: use it instead of chef-server-ctl.
-# - runs on the Ruby embedded in chef-server, without the gems of the rvm Ruby (not compatible with it)
-# - temp files (veil saves a temp copy of the secrets file, pivotal.rb the superuser key) in /run, not /tmp
-# - OpenBao mode (openbao-agent renders the secrets file into /run): /etc/opscode/private-chef-secrets.json is
-#   not kept on disk. reconfigure/upgrade/rotate-* only work on that path: a copy is there for the run only.
-#   Other commands use a copy in /run (SECRETS_FILE). A changed file goes back to OpenBao (KV chef_server).
+# - no rvm gems (incompatible with the embedded Ruby), temp files in /run
+# - OpenBao mode: works on a copy of the agent-rendered secrets file; a changed file goes back to OpenBao
 
 RUN=/run/rb-secrets/chef-server/private-chef-secrets.json
 ETC=/etc/opscode/private-chef-secrets.json
@@ -18,12 +15,12 @@ ctl() {
 mkdir -p -m 0700 $TMP
 
 if [ ! -s $RUN ]; then
-  # OpenBao mode without the file (sealed): chef-server-ctl would create new secrets for everything
+  # sealed: chef-server-ctl would create new secrets for everything
   if [ -e /etc/openbao-agent.d/chef-server.hcl ] && [ ! -e $ETC ]; then
     echo "rb_chef_server_ctl: $RUN not rendered by openbao-agent (sealed? run rb_openbao unseal)" >&2
     exit 1
   fi
-  ctl /usr/bin/chef-server-ctl "$@" # no OpenBao copy (yet): the file in /etc is the only one
+  ctl /usr/bin/chef-server-ctl "$@"
   exit $?
 fi
 
@@ -44,7 +41,7 @@ case "$1" in
 esac
 rc=$?
 
-# Changed (new or rotated credentials): into OpenBao (stdin, never argv) and the /run copy the services read
+# into OpenBao via stdin, never argv
 if ! cmp -s $WORK $RUN; then
   if ! /usr/bin/rb_openbao chef-server-secrets < $WORK; then
     echo "rb_chef_server_ctl: could not store the changed secrets in OpenBao; they are in $WORK: rb_openbao chef-server-secrets < $WORK" >&2

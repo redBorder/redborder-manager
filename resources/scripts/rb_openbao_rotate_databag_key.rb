@@ -1,12 +1,8 @@
 #!/usr/bin/env ruby
-# rb_openbao_rotate_databag_key.rb: rotate the encrypted data bag key. The old key sat on disk on every node
-# for years, so: new key, every encrypted data bag item re-encrypted with it, new key into OpenBao
-# (secret/cert_data_bag_secret), the agents re-render /etc/chef/encrypted_data_bag_secret on every manager.
+# rb_openbao_rotate_databag_key.rb: new encrypted data bag key, items re-encrypted, key into OpenBao.
 #
-# Run as root on one manager after rb_openbao_migrate.rb (OpenBao mode), with every manager unsealed.
-# Keys and decrypted items stay in process memory; only /run/rb_openbao (tmpfs) holds old+new key while the
-# rotation runs, so an interrupted run can be finished by running this again. Values are never printed.
-# Any error rolls back to the old key; if the rollback fails too, run the script again (it finishes forward).
+# Run as root on one manager after rb_openbao_migrate.rb, every manager unsealed. Safe to run again.
+# Any error rolls back to the old key; if the rollback fails, run it again.
 # Sensors keep a copy of the key on disk: the script prints the step for them at the end.
 
 require 'chef'
@@ -30,7 +26,7 @@ KV_PATH = 'cert_data_bag_secret'.freeze
 RSA = '/root/.ssh/rsa'.freeze
 SSH = %w(ssh -o ConnectTimeout=5 -o LogLevel=quiet -o UserKnownHostsFile=/dev/null -o PasswordAuthentication=no
          -o StrictHostKeyChecking=no -i).push(RSA).freeze
-AGENT_INTERVAL = 75 # agent re-reads KV every 1m (static_secret_render_interval) + margin
+AGENT_INTERVAL = 75 # 1m render interval + margin
 
 def step(msg)
   puts "\n== #{msg}"
@@ -70,9 +66,7 @@ def encrypted_items
   end
 end
 
-# Re-encrypt every item that still decrypts with from_key so it decrypts with to_key. Each new ciphertext is
-# checked in memory before it is saved. An item that decrypts with neither key stops everything (nothing of
-# it is written). Returns the number of items that needed it.
+# Re-encrypt every item that decrypts with from_key, each checked before saving. Returns the count.
 def convert(from_key, to_key, save: true)
   n = 0
   encrypted_items.each do |name, raw|
@@ -91,7 +85,6 @@ def convert(from_key, to_key, save: true)
   n
 end
 
-# rb_openbao import replaces the KV secret (root from the unseal key it asks on the terminal; dev: dev token)
 def store_key(key)
   out, st = Open3.capture2('/usr/bin/rb_openbao', 'import', stdin_data: { KV_PATH => { 'key' => key } }.to_json)
   puts out
@@ -146,8 +139,7 @@ unless options[:yes]
 end
 
 #########################################################################
-# 2. No Chef run in between: cookbooks rescue a failed decrypt into an
-#    empty hash and would render empty secrets
+# 2. No Chef run in between (a failed decrypt renders empty secrets)
 #########################################################################
 step 'Stopping chef-client on every manager'
 stopped = []

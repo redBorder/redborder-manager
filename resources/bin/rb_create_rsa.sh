@@ -15,12 +15,12 @@ do
   case $name in
     f) FORCE=1; ASK=0;;
     u) UPLOAD=1; ASK=0;;
-    o) OPENBAO=1;;  # private key only in memory -> OpenBao (secret/cert_rsa); public key to rBglobal/ssh
+    o) OPENBAO=1;;
   esac
 done
 
 if [ $OPENBAO -eq 1 ]; then
-  T=$(mktemp -d /run/rb_openbao_rsa.XXXXXX)   # tmpfs: the private key never touches the disk
+  T=$(mktemp -d /run/rb_openbao_rsa.XXXXXX) # tmpfs
   trap 'rm -rf "$T"' EXIT
   ssh-keygen -q -t rsa -b 4096 -m PEM -f "$T/rsa" -N "" -C "redborder@$(hostname -s)"
   install -d -m 0700 /run/rb_openbao/seed

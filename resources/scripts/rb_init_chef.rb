@@ -41,7 +41,7 @@ unless s3_conf.nil?
   #  exit 1
   #end
 
-  # Create chef-server configuration file for S3 (holds the keys: tmpfs only, rb_configure_leader shreds it)
+  # Create chef-server configuration file for S3
   Dir.mkdir('/run/redborder', 0o700) unless Dir.exist?('/run/redborder')
   open("/run/redborder/chef-server-s3.rb", "w", 0o600) { |f|
     f.puts "bookshelf['enable'] = false"

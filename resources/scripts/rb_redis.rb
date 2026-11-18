@@ -33,7 +33,6 @@ Chef::Config[:http_retry_count] = 5
 hostname = `hostname -s`.strip
 node = Chef::Node.load(hostname)
 
-# OpenBao installs: the agent renders the password into memory (/run); older installs use the data bag
 auth_file = '/run/rb-secrets/redis/auth.conf'
 redis_password = File.exist?(auth_file) && File.read(auth_file)[/^requirepass (\S+)/, 1]
 unless redis_password

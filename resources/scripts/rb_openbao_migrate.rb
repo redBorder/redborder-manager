@@ -1,13 +1,9 @@
 #!/usr/bin/env ruby
-# rb_openbao_migrate.rb: move the secrets of an existing manager into OpenBao, so it ends up like a new
-# install (passwords and keys only in OpenBao and /run, data bags without secret fields).
+# rb_openbao_migrate.rb: move an existing manager's secrets into OpenBao, like a new install.
 #
-# Run as root, in an interactive terminal (it asks for the unseal key), after 'dnf update' from a repo with
-# the OpenBao packages. Single manager (leader) for now. Every step checks whether it was done already, so
-# it can be run again. Secret values are never printed: only names, counts and file paths.
+# Run as root in a terminal (asks for the unseal key) after 'dnf update'. Leader only. Safe to run again.
 #
-# The old values still sit in freed disk blocks of replaced files and in old logs: the last step rotates the
-# passwords rb_openbao can change (Redis, PostgreSQL users, webui_secret), so those copies are useless.
+# The last step rotates what rb_openbao can: old values remain in freed disk blocks and logs.
 
 require 'chef'
 require 'json'
@@ -43,7 +39,6 @@ def die(msg)
 end
 
 die 'run as root' unless Process.uid.zero?
-# The chef-client service is stopped while things move; always start it again, also after an error
 at_exit { system('systemctl start chef-client') if $chef_stopped }
 die 'run in an interactive terminal (the unseal key is asked)' unless $stdin.tty?
 die '/usr/bin/rb_openbao not found: dnf update from the repo with the OpenBao packages first' unless File.executable?('/usr/bin/rb_openbao')
@@ -71,8 +66,7 @@ unless status['initialized']
 end
 die 'OpenBao is sealed: run rb_openbao unseal first' if status['sealed']
 puts 'initialised and unsealed'
-# Initialised by an older rb_openbao: create what newer versions generate (e.g. db_rep, the PostgreSQL
-# replication password the next chef-client runs set on the role). Never changes an existing value.
+# initialised by an older rb_openbao: add what newer versions generate, never change a value
 system('/usr/bin/rb_openbao', 'setup') || die('rb_openbao setup failed')
 
 ################################
@@ -123,8 +117,7 @@ if File.file?(DATA_BAG_SECRET) && !File.symlink?(DATA_BAG_SECRET)
   add.call('cert_data_bag_secret', 'key' => File.read(DATA_BAG_SECRET))
 end
 
-# Chef server secrets file (veil): from the manager that runs the Chef server. Chef renders it into /run
-# and shreds this copy (cookbook-chef-server); the services keep running with the same content.
+# the next Chef run renders it into /run and shreds this copy
 chef_server_here = system('systemctl -q is-enabled opscode-erchef')
 if File.file?(CHEF_SERVER_SECRETS) && chef_server_here
   add.call('chef_server', 'secrets_json' => File.read(CHEF_SERVER_SECRETS))
@@ -187,8 +180,7 @@ delete_item.call('passwords', 'redis')
 delete_item.call('passwords', 'webui_secret')
 %w(db_redborder db_druid db_radius db_airflow vrrp).each { |i| strip_fields.call('passwords', i, %w(pass)) }
 strip_fields.call('passwords', 's3', %w(s3_access_key_id s3_secret_key_id)) if onprem_s3
-# rBglobal/malware-bucket: the keys move to the chef-vault item malware_vault/keys (IPS sensors read them there,
-# encrypted with their own client key); managers read them from OpenBao.
+# the malware keys move to the chef-vault item malware_vault/keys (IPS sensors)
 if (d, = load_item.call('rBglobal', 'malware-bucket')) && d['s3_malware_secret_key_id']
   keys = d.slice('s3_malware_access_key_id', 's3_malware_secret_key_id').to_json
   _, st = Open3.capture2('/usr/lib/redborder/bin/rb_malware_vault.sh', 'create', stdin_data: keys)
@@ -232,8 +224,7 @@ if File.file?(CHEF_SERVER_SECRETS) && !chef_server_here && !system('systemctl -q
   system('shred', '-u', CHEF_SERVER_SECRETS) || die("could not shred #{CHEF_SERVER_SECRETS}")
   puts "  shredded (unused here): #{CHEF_SERVER_SECRETS}"
 end
-# Old S3 key copies: Chef renders them into /run below (cookbook-minio, rb-manager) and links them back;
-# chef-server-{s3,postgresql}.rb were only install inputs
+# Chef renders the S3 keys into /run; chef-server-{s3,postgresql}.rb were only install inputs
 %w(/root/.s3cfg_initial /root/.s3cfg_malware_initial /root/.mcli/config.json /etc/redborder/s3_init_conf.yml
    /etc/redborder/s3_malware_init_conf.yml /etc/redborder/chef-server-s3.rb /etc/redborder/chef-server-postgresql.rb).each do |f|
   next if File.symlink?(f) || !File.file?(f)

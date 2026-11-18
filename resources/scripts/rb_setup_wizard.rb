@@ -563,7 +563,7 @@ else
   dialog.msgbox("rb_init_conf/bootstrap failed (exit code #{exit_status}).\nCheck #{log_file} for details.", 8, 80)
 end
 
-# The OpenBao unseal key is shown here, outside the logged rb_init_conf run, and only once.
+# Shown here, outside the logged rb_init_conf run, and only once.
 if show_key
   # dialog leaves the tty without newline translation (staircase output, garbled paste)
   system('stty', 'sane')
