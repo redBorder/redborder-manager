@@ -289,14 +289,14 @@ files.each do |f|
     others << f
     next
   end
-  data = File.binread(f)
-  values.each { |v| data = data.gsub(v.b, '<redacted>'.b) }
-  stat = File.stat(f)
-  tmp = "#{f}.rb_openbao_redact"
-  File.binwrite(tmp, data)
-  File.chown(stat.uid, stat.gid, tmp)
-  File.chmod(stat.mode & 0o7777, tmp)
-  File.rename(tmp, f)
+  # in place: the daemons writing to it keep the same inode
+  File.open(f, 'r+b') do |io|
+    data = io.read
+    values.each { |v| data = data.gsub(v.b, '<redacted>'.b) }
+    io.rewind
+    io.write(data)
+    io.truncate(io.pos)
+  end
   puts "  redacted: #{f}"
 end
 others.each { |f| puts "  STILL CONTAINS A SECRET (check by hand): #{f}" }
