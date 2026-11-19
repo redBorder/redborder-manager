@@ -12,6 +12,7 @@ require 'base64'
 require 'fileutils'
 require 'optparse'
 require 'etc'
+require 'net/http'
 
 options = { yes: false, vacuum_journal: false }
 OptionParser.new do |opts|
@@ -70,6 +71,17 @@ die 'OpenBao is sealed: run rb_openbao unseal first' if status['sealed']
 puts 'initialised and unsealed'
 # initialised by an older rb_openbao: add what newer versions generate, never change a value
 system('/usr/bin/rb_openbao', 'setup') || die('rb_openbao setup failed')
+
+# Cluster: the other managers join before the switch, or their services lose the old secrets
+def consul(path)
+  JSON.parse(Net::HTTP.get(URI("http://127.0.0.1:8500/v1/#{path}")))
+end
+managers = consul('catalog/nodes').map { |n| n['Node'] }
+joined = consul('health/service/openbao').select { |s| s['Checks'].any? && s['Checks'].all? { |c| c['Status'] == 'passing' } }.map { |s| s['Node']['Node'] }
+waiting = managers - joined
+if managers.size > 1 && waiting.any?
+  die "not every manager has joined OpenBao yet: #{waiting.join(', ')}. On each of them run 'rb_openbao unseal' with this key, then run this script again."
+end
 
 ################################
 # 2. Collect the old secrets
@@ -308,8 +320,13 @@ else
   puts '  journal kept (binary, cannot be redacted; --vacuum-journal deletes it)'
 end
 
-step 'Rotating passwords (new values in OpenBao and in Redis/PostgreSQL; services restart within a minute)'
-puts '  rotation FAILED: fix the cause, then run: rb_openbao rotate --all' unless system('/usr/bin/rb_openbao', 'rotate', '--all')
+if managers.size > 1
+  step 'Next on the other managers'
+  puts "  Run chef-client on #{(managers - [host]).join(', ')}; then on this manager: rb_openbao rotate --all"
+else
+  step 'Rotating passwords (new values in OpenBao and in Redis/PostgreSQL; services restart within a minute)'
+  puts '  rotation FAILED: fix the cause, then run: rb_openbao rotate --all' unless system('/usr/bin/rb_openbao', 'rotate', '--all')
+end
 
 step 'Result'
 puts `/usr/bin/rb_openbao scan 2>&1`.lines.grep_v(/\Aknown: /).join
