@@ -313,4 +313,4 @@ puts '  rotation FAILED: fix the cause, then run: rb_openbao rotate --all' unles
 
 step 'Result'
 puts `/usr/bin/rb_openbao scan 2>&1`.lines.grep_v(/\Aknown: /).join
-puts "\nDone. Next: reboot, then 'rb_openbao unseal'. Still old values: vrrp, S3 keys, TLS keys, data bag key (see rb_openbao README, rotation)."
+puts "\nDone. Still old values: vrrp, S3 keys, TLS keys, data bag key (see rb_openbao README, rotation)."
