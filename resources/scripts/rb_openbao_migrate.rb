@@ -62,7 +62,7 @@ step 'OpenBao'
 status = JSON.parse(`BAO_ADDR=unix:///run/openbao/openbao.sock /usr/bin/bao status -format=json 2>/dev/null`) rescue nil
 die 'OpenBao does not answer on /run/openbao/openbao.sock: run chef-client first (the update configures it)' unless status
 unless status['initialized']
-  puts 'Not initialised yet: initialising (as on a new install)'
+  puts 'Not initialised yet: initialising'
   system('/usr/bin/rb_openbao', 'init') || die('rb_openbao init failed')
   puts 'Save the unseal key now (it is needed for the import below and after every reboot):'
   system('/usr/bin/rb_openbao', 'show-key') || die('rb_openbao show-key failed: run it, then this script again')
@@ -70,8 +70,28 @@ unless status['initialized']
 end
 die 'OpenBao is sealed: run rb_openbao unseal first' if status['sealed']
 puts 'initialised and unsealed'
+
+# Asked once; every rb_openbao call below gets it on stdin (never argv or environment)
+require 'io/console'
+key = nil
+3.times do
+  k = $stdin.getpass('OpenBao unseal key (spaces optional): ').split.join.downcase
+  break key = k if k.match?(/\A\h{64}\z/)
+  puts "  not a valid unseal key (64 hexadecimal characters, #{k.length} entered)"
+end
+die 'no valid unseal key entered' unless key
+
+def with_key(key, *cmd)
+  r, w = IO.pipe
+  w.puts(key)
+  w.close
+  system(*cmd, in: r)
+ensure
+  r&.close
+end
+
 # initialised by an older rb_openbao: add what newer versions generate, never change a value
-system('/usr/bin/rb_openbao', 'setup') || die('rb_openbao setup failed')
+with_key(key, '/usr/bin/rb_openbao', 'setup') || die('rb_openbao setup failed (wrong unseal key?)')
 
 # Cluster: the other managers join before the switch, or their services lose the old secrets.
 # They are reached like rbcli does: root SSH on the sync network.
@@ -98,13 +118,11 @@ if peers.any?
   end
   waiting = peers - joined_managers
   unless waiting.empty?
-    require 'io/console'
-    key = $stdin.getpass('OpenBao unseal key (joins the other managers): ').split.join.downcase
+    puts "  joining #{waiting.join(', ')}"
     waiting.each do |n|
       out, = Open3.capture2e('/usr/bin/rb_openbao', 'unseal-node', n, stdin_data: "#{key}\n")
       puts "  #{n}: #{out.lines.last.to_s.strip}"
     end
-    key = nil
     36.times { break if (peers - joined_managers).empty?; sleep 5 }
   end
   waiting = peers - joined_managers
@@ -210,7 +228,7 @@ else
   end
 
   step 'Importing into OpenBao'
-  out, st = Open3.capture2('/usr/bin/rb_openbao', 'import', stdin_data: found.to_json)
+  out, st = Open3.capture2('/usr/bin/rb_openbao', 'import', stdin_data: "#{key}\n#{found.to_json}")
   puts out
   die 'rb_openbao import failed: nothing else was changed' unless st.success?
 end
@@ -311,8 +329,10 @@ step 'Running chef-client twice here, then once on the other managers (output in
 2.times do |i|
   ok = system("chef-client --no-color >> /root/.openbao-migrate-chef.log 2>&1")
   puts "  run #{i + 1}: #{ok ? 'ok' : 'FAILED (see the log)'}"
+  system('systemctl stop chef-client') # the run starts the daemon again; its own run would follow this one
 end
 system('systemctl start chef-client')
+puts "  chef-client on #{peers.join(', ')} (several minutes)..." if peers.any?
 chef_failed = peers.map do |n|
   Thread.new { [n, on_node(n, 'chef-client --no-color >> /root/.openbao-migrate-chef.log 2>&1')] }
 end.map(&:value).reject { |_, ok| ok }.map(&:first)
@@ -322,6 +342,7 @@ peers.each { |n| puts "  #{n}: #{chef_failed.include?(n) ? 'FAILED (see /root/.o
 # 8. Cleanup: scan knows every value now (all in OpenBao)
 #########################################################
 step 'Cleanup'
+puts '  searching the disk for old secret values (several minutes)...'
 scan, = Open3.capture2e('/usr/bin/rb_openbao', 'scan')
 files = scan.lines.grep_v(/\Aknown: /).filter_map { |l| l[/\A(\/[^:]+): contains /, 1] }.uniq
 found.delete('chef_server') # a whole JSON file: its lines are not values to redact in logs
@@ -358,9 +379,14 @@ if chef_failed.any?
   puts "  Fix chef-client on #{chef_failed.join(', ')}, then on this manager: rb_openbao rotate --all"
 else
   step 'Rotating passwords (new values in OpenBao and in Redis/PostgreSQL; services restart within a minute)'
-  puts '  rotation FAILED: fix the cause, then run: rb_openbao rotate --all' unless system('/usr/bin/rb_openbao', 'rotate', '--all')
+  puts '  rotation FAILED: fix the cause, then run: rb_openbao rotate --all' unless with_key(key, '/usr/bin/rb_openbao', 'rotate', '--all')
 end
 
+key = nil
+
 step 'Result'
+puts '  searching the disk again (several minutes)...'
 puts `/usr/bin/rb_openbao scan 2>&1`.lines.grep_v(/\Aknown: /).join
-puts "\nDone. Still old values: vrrp, S3 keys, TLS keys, data bag key (see rb_openbao README, rotation)."
+puts "\nDone. New values: Redis, PostgreSQL, webui and S3 passwords."
+puts 'Not rotated, their old values may remain in freed disk blocks: VRRP password (rb_openbao rotate vrrp),'
+puts 'TLS private keys, the data bag key and the Chef server keys. See the rb_openbao README, Password rotation.'
