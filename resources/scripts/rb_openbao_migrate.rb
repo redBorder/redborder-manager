@@ -1,7 +1,8 @@
 #!/usr/bin/env ruby
 # rb_openbao_migrate.rb: move an existing manager's secrets into OpenBao, like a new install.
 #
-# Run as root in a terminal (asks for the unseal key) after 'dnf update'. Leader only. Safe to run again.
+# Run as root in a terminal (asks for the unseal key) after 'dnf update' and 'chef-client' on every manager.
+# Leader only: the other managers are handled over root SSH. Safe to run again.
 #
 # The last step rotates what rb_openbao can: old values remain in freed disk blocks and logs.
 
@@ -72,15 +73,43 @@ puts 'initialised and unsealed'
 # initialised by an older rb_openbao: add what newer versions generate, never change a value
 system('/usr/bin/rb_openbao', 'setup') || die('rb_openbao setup failed')
 
-# Cluster: the other managers join before the switch, or their services lose the old secrets
+# Cluster: the other managers join before the switch, or their services lose the old secrets.
+# They are reached like rbcli does: root SSH on the sync network.
 def consul(path)
   JSON.parse(Net::HTTP.get(URI("http://127.0.0.1:8500/v1/#{path}")))
 end
+
+def on_node(node, cmd)
+  system('ssh', '-o', 'ConnectTimeout=5', '-o', 'LogLevel=quiet', '-o', 'UserKnownHostsFile=/dev/null',
+         '-o', 'PasswordAuthentication=no', '-o', 'StrictHostKeyChecking=no', '-i', '/root/.ssh/rsa', "root@#{node}", cmd)
+end
+
+def joined_managers
+  consul('health/service/openbao').select { |s| s['Checks'].any? && s['Checks'].all? { |c| c['Status'] == 'passing' } }.map { |s| s['Node']['Node'] }
+end
+
 managers = consul('catalog/nodes').map { |n| n['Node'] }
-joined = consul('health/service/openbao').select { |s| s['Checks'].any? && s['Checks'].all? { |c| c['Status'] == 'passing' } }.map { |s| s['Node']['Node'] }
-waiting = managers - joined
-if managers.size > 1 && waiting.any?
-  die "not every manager has joined OpenBao yet: #{waiting.join(', ')}. On each of them run 'rb_openbao unseal' with this key, then run this script again."
+peers = managers - [host]
+if peers.any?
+  step "Other managers: #{peers.join(', ')}"
+  missing = peers.reject { |n| on_node(n, 'systemctl is-active --quiet openbao') }
+  unless missing.empty?
+    die "OpenBao does not run on #{missing.join(', ')}: update them first, e.g. rbcli node execute all 'dnf -y update && chef-client'"
+  end
+  waiting = peers - joined_managers
+  unless waiting.empty?
+    require 'io/console'
+    key = $stdin.getpass('OpenBao unseal key (joins the other managers): ').split.join.downcase
+    waiting.each do |n|
+      out, = Open3.capture2e('/usr/bin/rb_openbao', 'unseal-node', n, stdin_data: "#{key}\n")
+      puts "  #{n}: #{out.lines.last.to_s.strip}"
+    end
+    key = nil
+    36.times { break if (peers - joined_managers).empty?; sleep 5 }
+  end
+  waiting = peers - joined_managers
+  die "not joined and unsealed yet: #{waiting.join(', ')} (check port 8200 on the sync network, then run this script again)" unless waiting.empty?
+  puts '  all joined and unsealed'
 end
 
 ################################
@@ -278,12 +307,16 @@ end
 #################################################
 # 7. Chef: every service switches to /run files
 #################################################
-step 'Running chef-client twice (output in /root/.openbao-migrate-chef.log)'
+step 'Running chef-client twice here, then once on the other managers (output in /root/.openbao-migrate-chef.log)'
 2.times do |i|
   ok = system("chef-client --no-color >> /root/.openbao-migrate-chef.log 2>&1")
   puts "  run #{i + 1}: #{ok ? 'ok' : 'FAILED (see the log)'}"
 end
 system('systemctl start chef-client')
+chef_failed = peers.map do |n|
+  Thread.new { [n, on_node(n, 'chef-client --no-color >> /root/.openbao-migrate-chef.log 2>&1')] }
+end.map(&:value).reject { |_, ok| ok }.map(&:first)
+peers.each { |n| puts "  #{n}: #{chef_failed.include?(n) ? 'FAILED (see /root/.openbao-migrate-chef.log there)' : 'ok'}" }
 
 #########################################################
 # 8. Cleanup: scan knows every value now (all in OpenBao)
@@ -320,9 +353,9 @@ else
   puts '  journal kept (binary, cannot be redacted; --vacuum-journal deletes it)'
 end
 
-if managers.size > 1
-  step 'Next on the other managers'
-  puts "  Run chef-client on #{(managers - [host]).join(', ')}; then on this manager: rb_openbao rotate --all"
+if chef_failed.any?
+  step 'Rotation skipped'
+  puts "  Fix chef-client on #{chef_failed.join(', ')}, then on this manager: rb_openbao rotate --all"
 else
   step 'Rotating passwords (new values in OpenBao and in Redis/PostgreSQL; services restart within a minute)'
   puts '  rotation FAILED: fix the cause, then run: rb_openbao rotate --all' unless system('/usr/bin/rb_openbao', 'rotate', '--all')
