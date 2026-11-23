@@ -73,6 +73,16 @@ end
 managers = consul('catalog/nodes').map { |n| n['Node'] }
 peers = managers - [host]
 
+migrated = (Chef::DataBagItem.load('rBglobal', 'openbao').raw_data rescue {})
+if migrated['migrated']
+  puts "This cluster was migrated to OpenBao on #{migrated['migrated']}: nothing to do."
+  puts 'To rotate the passwords again: rb_openbao rotate --all'
+  exit 0
+end
+
+recipes = (Chef::ServerAPI.new.get('cookbooks/rb-manager/_latest')['all_files'] || []).map { |f| f['name'] } rescue []
+die 'the Chef server does not have the new rb-manager cookbook: run rb_upload_cookbooks.sh first' unless recipes.include?('recipes/openbao.rb')
+
 ##########################
 # 1. OpenBao initialised
 ##########################
@@ -377,15 +387,24 @@ else
   puts '  journal kept (binary, cannot be redacted; --vacuum-journal deletes it)'
 end
 
+rotated = false
 if chef_failed.any?
   step 'Rotation skipped'
   puts "  Fix chef-client on #{chef_failed.join(', ')}, then on this manager: rb_openbao rotate --all"
 else
   step 'Rotating passwords (new values in OpenBao and in Redis/PostgreSQL; services restart within a minute)'
-  puts '  rotation FAILED: fix the cause, then run: rb_openbao rotate --all' unless with_key(key, '/usr/bin/rb_openbao', 'rotate', '--all')
+  rotated = with_key(key, '/usr/bin/rb_openbao', 'rotate', '--all')
+  puts '  rotation FAILED: fix the cause, then run this script again' unless rotated
 end
 
 key = nil
+
+if rotated
+  flag = Chef::DataBagItem.new
+  flag.data_bag('rBglobal')
+  flag.raw_data = { 'id' => 'openbao', 'secrets' => true, 'migrated' => Time.now.utc.strftime('%Y-%m-%d %H:%M UTC') }
+  flag.save
+end
 
 step 'Result'
 puts '  searching the disk again (several minutes)...'
