@@ -1,7 +1,7 @@
 #!/usr/bin/env ruby
 # rb_openbao_migrate.rb: move an existing manager's secrets into OpenBao, like a new install.
 #
-# Run as root in a terminal (asks for the unseal key) after 'dnf update' and 'chef-client' on every manager.
+# Run as root in a terminal (asks for the unseal key) after 'dnf update' on every manager and rb_upload_cookbooks.sh.
 # Leader only: the other managers are handled over root SSH. Safe to run again.
 #
 # The last step rotates what rb_openbao can: old values remain in freed disk blocks and logs.
@@ -55,12 +55,36 @@ Chef::Log.level = :warn
 host = `hostname -s`.strip
 webui_group = (Etc.getgrnam('webui') rescue nil) ? 'webui' : 'root'
 
+# Cluster: the other managers join before the switch, or their services lose the old secrets.
+# They are reached like rbcli does: root SSH on the sync network.
+def consul(path)
+  JSON.parse(Net::HTTP.get(URI("http://127.0.0.1:8500/v1/#{path}")))
+end
+
+def on_node(node, cmd)
+  system('ssh', '-o', 'ConnectTimeout=5', '-o', 'LogLevel=quiet', '-o', 'UserKnownHostsFile=/dev/null',
+         '-o', 'PasswordAuthentication=no', '-o', 'StrictHostKeyChecking=no', '-i', '/root/.ssh/rsa', "root@#{node}", cmd)
+end
+
+def joined_managers
+  consul('health/service/openbao').select { |s| s['Checks'].any? && s['Checks'].all? { |c| c['Status'] == 'passing' } }.map { |s| s['Node']['Node'] }
+end
+
+managers = consul('catalog/nodes').map { |n| n['Node'] }
+peers = managers - [host]
+
 ##########################
 # 1. OpenBao initialised
 ##########################
-step 'OpenBao'
+# only the OpenBao part of the configuration: the rest waits for the secrets (rb-manager refuses until then)
+openbao_recipe = "chef-client --no-color -o 'recipe[rb-manager::openbao]' >> /root/.openbao-migrate-chef.log 2>&1"
+step "Installing OpenBao on #{managers.join(', ')} (several minutes)"
+system(openbao_recipe) || die('chef-client for OpenBao failed here (see /root/.openbao-migrate-chef.log)')
+system('systemctl stop chef-client')
+failed = peers.map { |n| Thread.new { [n, on_node(n, "#{openbao_recipe}; systemctl stop chef-client")] } }.map(&:value).reject { |_, ok| ok }.map(&:first)
+die "chef-client for OpenBao failed on #{failed.join(', ')} (see /root/.openbao-migrate-chef.log there)" unless failed.empty?
 status = JSON.parse(`BAO_ADDR=unix:///run/openbao/openbao.sock /usr/bin/bao status -format=json 2>/dev/null`) rescue nil
-die 'OpenBao does not answer on /run/openbao/openbao.sock: run chef-client first (the update configures it)' unless status
+die 'OpenBao does not answer on /run/openbao/openbao.sock (see /root/.openbao-migrate-chef.log)' unless status
 unless status['initialized']
   puts 'Not initialised yet: initialising'
   system('/usr/bin/rb_openbao', 'init') || die('rb_openbao init failed')
@@ -93,29 +117,8 @@ end
 # initialised by an older rb_openbao: add what newer versions generate, never change a value
 with_key(key, '/usr/bin/rb_openbao', 'setup') || die('rb_openbao setup failed (wrong unseal key?)')
 
-# Cluster: the other managers join before the switch, or their services lose the old secrets.
-# They are reached like rbcli does: root SSH on the sync network.
-def consul(path)
-  JSON.parse(Net::HTTP.get(URI("http://127.0.0.1:8500/v1/#{path}")))
-end
-
-def on_node(node, cmd)
-  system('ssh', '-o', 'ConnectTimeout=5', '-o', 'LogLevel=quiet', '-o', 'UserKnownHostsFile=/dev/null',
-         '-o', 'PasswordAuthentication=no', '-o', 'StrictHostKeyChecking=no', '-i', '/root/.ssh/rsa', "root@#{node}", cmd)
-end
-
-def joined_managers
-  consul('health/service/openbao').select { |s| s['Checks'].any? && s['Checks'].all? { |c| c['Status'] == 'passing' } }.map { |s| s['Node']['Node'] }
-end
-
-managers = consul('catalog/nodes').map { |n| n['Node'] }
-peers = managers - [host]
 if peers.any?
   step "Other managers: #{peers.join(', ')}"
-  missing = peers.reject { |n| on_node(n, 'systemctl is-active --quiet openbao') }
-  unless missing.empty?
-    die "OpenBao does not run on #{missing.join(', ')}: update them first, e.g. rbcli node execute all 'dnf -y update && chef-client'"
-  end
   waiting = peers - joined_managers
   unless waiting.empty?
     puts "  joining #{waiting.join(', ')}"
