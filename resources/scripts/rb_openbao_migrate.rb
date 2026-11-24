@@ -87,7 +87,10 @@ die 'the Chef server does not have the new rb-manager cookbook: run rb_upload_co
 # 1. OpenBao initialised
 ##########################
 # only the OpenBao part of the configuration: the rest waits for the secrets (rb-manager refuses until then)
-openbao_recipe = ->(n) { "chef-client --no-color -o 'role[#{n}],recipe[rb-manager::openbao]' >> /root/.openbao-migrate-chef.log 2>&1" }
+# Chef must not log diffs of, or back up, files that held secrets (as on new installs)
+client_rb = %q(grep -q '^diff_disabled' /etc/chef/client.rb || echo 'diff_disabled true' >> /etc/chef/client.rb; ) +
+            %q(grep -q '^file_backup_path' /etc/chef/client.rb || echo 'file_backup_path "/run/chef-backup"' >> /etc/chef/client.rb)
+openbao_recipe = ->(n) { "#{client_rb}; chef-client --no-color -o 'role[#{n}],recipe[rb-manager::openbao]' >> /root/.openbao-migrate-chef.log 2>&1" }
 step "Installing OpenBao on #{managers.join(', ')} (several minutes)"
 system(openbao_recipe.call(host)) || die('chef-client for OpenBao failed here (see /root/.openbao-migrate-chef.log)')
 system('systemctl stop chef-client')
