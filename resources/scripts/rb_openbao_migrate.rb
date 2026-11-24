@@ -403,7 +403,15 @@ if rotated
   flag = Chef::DataBagItem.new
   flag.data_bag('rBglobal')
   flag.raw_data = { 'id' => 'openbao', 'secrets' => true, 'migrated' => Time.now.utc.strftime('%Y-%m-%d %H:%M UTC') }
-  flag.save
+  tries = 0
+  begin
+    flag.save
+  rescue Net::HTTPClientException, Net::HTTPFatalError, SystemCallError
+    # the s3 rotation restarts erchef
+    raise if (tries += 1) > 18
+    sleep 10
+    retry
+  end
 end
 
 step 'Result'
