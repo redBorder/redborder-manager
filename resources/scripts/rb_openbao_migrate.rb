@@ -133,7 +133,7 @@ if peers.any?
   unless waiting.empty?
     puts "  joining #{waiting.join(', ')}"
     waiting.each do |n|
-      out, = Open3.capture2e('/usr/bin/rb_openbao', 'unseal-node', n, stdin_data: "#{key}\n")
+      out, = Open3.capture2e('/usr/bin/rb_openbao', 'internal', 'unseal-node', n, stdin_data: "#{key}\n")
       puts "  #{n}: #{out.lines.last.to_s.strip}"
     end
     36.times { break if (peers - joined_managers).empty?; sleep 5 }

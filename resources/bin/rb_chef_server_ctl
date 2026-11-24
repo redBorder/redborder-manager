@@ -27,7 +27,7 @@ fi
 case "$1" in
   reconfigure|upgrade|rotate-*)
     if [ -e $ETC ] && ! cmp -s $ETC $RUN; then
-      echo "rb_chef_server_ctl: $ETC differs from the OpenBao copy. If it is the newer one: rb_openbao chef-server-secrets < $ETC; else remove it" >&2
+      echo "rb_chef_server_ctl: $ETC differs from the OpenBao copy. If it is the newer one: rb_openbao internal chef-server-secrets < $ETC; else remove it" >&2
       exit 1
     fi
     install -m 0600 -o opscode -g opscode $RUN $ETC || exit 1
@@ -43,8 +43,8 @@ rc=$?
 
 # into OpenBao via stdin, never argv
 if ! cmp -s $WORK $RUN; then
-  if ! /usr/bin/rb_openbao chef-server-secrets < $WORK; then
-    echo "rb_chef_server_ctl: could not store the changed secrets in OpenBao; they are in $WORK: rb_openbao chef-server-secrets < $WORK" >&2
+  if ! /usr/bin/rb_openbao internal chef-server-secrets < $WORK; then
+    echo "rb_chef_server_ctl: could not store the changed secrets in OpenBao; they are in $WORK: rb_openbao internal chef-server-secrets < $WORK" >&2
     exit 1
   fi
   install -m 0600 -o opscode -g opscode $WORK $RUN

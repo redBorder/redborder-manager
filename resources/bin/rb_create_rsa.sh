@@ -30,7 +30,7 @@ if [ $OPENBAO -eq 1 ]; then
     ssh-keygen -q -t rsa -b 4096 -m PEM -f "$T/rsa" -N "" -C "redborder@$(hostname -s)" || exit 1
     install -d -m 0700 /run/rb_openbao/seed
     ( umask 077; ruby -rjson -e 'print({ "key" => File.read(ARGV[0]) }.to_json)' "$T/rsa" > /run/rb_openbao/seed/cert_rsa.json ) || exit 1
-    OUT=$(/usr/bin/rb_openbao import-seeds) || exit 1
+    OUT=$(/usr/bin/rb_openbao internal import-seeds) || exit 1
     echo "$OUT"
     if ! echo "$OUT" | grep -qE 'not logged in yet|Imported [1-9]'; then
       echo "ERROR: cert_rsa already in OpenBao but not rendered in /run/rb-secrets/root/rsa (sealed?): public key not changed" >&2
