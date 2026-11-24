@@ -87,11 +87,11 @@ die 'the Chef server does not have the new rb-manager cookbook: run rb_upload_co
 # 1. OpenBao initialised
 ##########################
 # only the OpenBao part of the configuration: the rest waits for the secrets (rb-manager refuses until then)
-openbao_recipe = "chef-client --no-color -o 'recipe[rb-manager::openbao]' >> /root/.openbao-migrate-chef.log 2>&1"
+openbao_recipe = ->(n) { "chef-client --no-color -o 'role[#{n}],recipe[rb-manager::openbao]' >> /root/.openbao-migrate-chef.log 2>&1" }
 step "Installing OpenBao on #{managers.join(', ')} (several minutes)"
-system(openbao_recipe) || die('chef-client for OpenBao failed here (see /root/.openbao-migrate-chef.log)')
+system(openbao_recipe.call(host)) || die('chef-client for OpenBao failed here (see /root/.openbao-migrate-chef.log)')
 system('systemctl stop chef-client')
-failed = peers.map { |n| Thread.new { [n, on_node(n, "#{openbao_recipe}; systemctl stop chef-client")] } }.map(&:value).reject { |_, ok| ok }.map(&:first)
+failed = peers.map { |n| Thread.new { [n, on_node(n, "#{openbao_recipe.call(n)}; systemctl stop chef-client")] } }.map(&:value).reject { |_, ok| ok }.map(&:first)
 die "chef-client for OpenBao failed on #{failed.join(', ')} (see /root/.openbao-migrate-chef.log there)" unless failed.empty?
 status = JSON.parse(`BAO_ADDR=unix:///run/openbao/openbao.sock /usr/bin/bao status -format=json 2>/dev/null`) rescue nil
 die 'OpenBao does not answer on /run/openbao/openbao.sock (see /root/.openbao-migrate-chef.log)' unless status
@@ -150,13 +150,13 @@ step 'Reading secrets from data bags and /etc/chef'
 secret = File.exist?(DATA_BAG_SECRET) ? Chef::EncryptedDataBagItem.load_secret(DATA_BAG_SECRET) : nil
 items = {} # "bag/id" => [data hash, encrypted?]
 load_item = lambda do |bag, id|
-  key = "#{bag}/#{id}"
-  return items[key] if items.key?(key)
+  item_key = "#{bag}/#{id}"
+  return items[item_key] if items.key?(item_key)
   raw = Chef::DataBagItem.load(bag, id).raw_data
   encrypted = raw.values.any? { |v| v.is_a?(Hash) && v.key?('encrypted_data') }
-  items[key] = [encrypted ? Chef::EncryptedDataBagItem.new(raw, secret).to_hash : raw.to_hash, encrypted]
+  items[item_key] = [encrypted ? Chef::EncryptedDataBagItem.new(raw, secret).to_hash : raw.to_hash, encrypted]
 rescue Net::HTTPClientException, Net::HTTPServerException
-  items[key] = nil
+  items[item_key] = nil
 end
 
 found = {} # OpenBao KV path => fields
