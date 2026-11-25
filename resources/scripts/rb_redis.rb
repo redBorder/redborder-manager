@@ -46,15 +46,20 @@ end
 redis_master = node['redborder']['managers_per_services']['redis'].first
 redis_port = node['redis']['port']
 
-# REDISCLI_AUTH instead of -a: arguments are visible to every user in ps
-ENV['REDISCLI_AUTH'] = redis_password if redis_password
+# the password on stdin (--askpass), never -a: arguments are visible to every user in ps
+redis_cli = lambda do |*args|
+  return system('redis-cli', *args) unless redis_password
+  IO.popen(['redis-cli', '--askpass', *args], 'w') { |io| io.puts(redis_password) }
+end
 
 if options[:terminal]
-  exec("redis-cli -h #{redis_master} -p #{redis_port}")
+  # stdin is the user's: the environment, readable only by root, carries the password
+  ENV['REDISCLI_AUTH'] = redis_password if redis_password
+  exec('redis-cli', '-h', redis_master.to_s, '-p', redis_port.to_s)
 elsif options[:list_incident_keys]
-  system("redis-cli -h #{redis_master} -p #{redis_port} --scan")
+  redis_cli.call('-h', redis_master.to_s, '-p', redis_port.to_s, '--scan')
 elsif options[:replication_status]
-  system("redis-cli -p #{redis_port} INFO replication")
+  redis_cli.call('-p', redis_port.to_s, 'INFO', 'replication')
 else
   puts OptionParser.new { |opts|
     opts.banner = 'Usage: rb_redis [options]'
