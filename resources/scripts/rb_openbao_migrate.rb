@@ -31,6 +31,7 @@ RUN_DATA_BAG_SECRET = '/run/rb-secrets/chef-databag/encrypted_data_bag_secret'.f
 CHEF_SERVER_SECRETS = '/etc/opscode/private-chef-secrets.json'.freeze
 CHEF_SERVER_SECRETS_RUN = '/run/rb-secrets/chef-server/private-chef-secrets.json'.freeze
 CHEF_SERVER_RB = '/etc/opscode/chef-server.rb'.freeze
+CHEF_SERVER_SOLO = '/opt/opscode/embedded/cookbooks/solo.rb'.freeze
 CHEF_SERVER_RB_SECRET = /^(bookshelf\['(access_key_id|secret_access_key)'\]|postgresql\['db_superuser_password'\])\s*=/.freeze
 CERT_APPS = %w(s3 erchef http2k redborder-hub webui rb-aioutliers).freeze
 LOG_FILE = /\A(\/var\/log\/|\/root\/\.install-.*\.log\z)/
@@ -238,6 +239,11 @@ else
     end
     kept = chef_server_rb.lines.reject { |l| l.match?(CHEF_SERVER_RB_SECRET) || l.start_with?('insecure_addon_compat') }
     File.write(CHEF_SERVER_RB, "insecure_addon_compat false\n#{kept.join}")
+    # reconfigure's own Chef run would log the diff of chef-server-running.json, secrets included (as rb-manager::harden_secrets)
+    if File.file?(CHEF_SERVER_SOLO)
+      solo = File.read(CHEF_SERVER_SOLO).gsub(/^(diff_disabled|file_backup_path)\s.*\n/, '')
+      File.write(CHEF_SERVER_SOLO, "#{solo}diff_disabled true\nfile_backup_path \"/run/chef-backup\"\n")
+    end
     system("#{ctl} reconfigure --chef-license=accept >> /root/.openbao-migrate-chef.log 2>&1") ||
       die('chef-server-ctl reconfigure failed (see /root/.openbao-migrate-chef.log)')
     puts '  chef-server.rb: secret lines removed, insecure_addon_compat false, values in the secrets file'
