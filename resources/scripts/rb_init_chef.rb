@@ -79,7 +79,8 @@ unless db_conf.nil?
   end
 
   # Create chef-server configuration file for postgresql
-  open("/etc/redborder/chef-server-postgresql.rb", "w", 0o600) { |f|
+  Dir.mkdir('/run/redborder', 0o700) unless Dir.exist?('/run/redborder')
+  open("/run/redborder/chef-server-postgresql.rb", "w", 0o600) { |f|
     f.puts "postgresql['db_superuser'] = \"#{db_superuser}\""
     f.puts "postgresql['db_superuser_password'] = \"#{db_password}\""
     f.puts "postgresql['external'] = true"

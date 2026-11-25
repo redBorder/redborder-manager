@@ -18,39 +18,48 @@ function configure_db(){
   [ "x$MONITORSPASS" == "x" ] && MONITORSPASS="`< /dev/urandom tr -dc A-Za-z0-9 | head -c128 | sed 's/ //g'`"
   [ "x$AIRFLOWPASS" == "x" ] && AIRFLOWPASS="`< /dev/urandom tr -dc A-Za-z0-9 | head -c128 | sed 's/ //g'`"
 
+  # the admin password in a pgpass file in tmpfs, not in psql's environment
+  mkdir -p -m 0700 /run/redborder
+  export PGPASSFILE=/run/redborder/pgpass
+  local pw=${DB_ADMINPASS//\\/\\\\}
+  (umask 077; printf '%s:*:*:%s:%s\n' "$DB_HOST" "$DB_ADMINUSER" "${pw//:/\\:}" > $PGPASSFILE)
+  unset pw
+
   # Druid DATABASE
-  printf "%s\n" "CREATE USER druid WITH PASSWORD '$DRUIDDBPASS';" | env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "DROP DATABASE IF EXISTS druid;"
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "GRANT druid TO $DB_ADMINUSER;"
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE DATABASE druid OWNER druid;"
+  printf "%s\n" "CREATE USER druid WITH PASSWORD '$DRUIDDBPASS';" | psql -U $DB_ADMINUSER -h $DB_HOST
+  psql -U $DB_ADMINUSER -h $DB_HOST -c "DROP DATABASE IF EXISTS druid;"
+  psql -U $DB_ADMINUSER -h $DB_HOST -c "GRANT druid TO $DB_ADMINUSER;"
+  psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE DATABASE druid OWNER druid;"
 
   # redborder DATABASE
-  printf "%s\n" "CREATE USER redborder WITH PASSWORD '$REDBORDERDBPASS';" | env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "DROP DATABASE IF EXISTS redborder;"
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "GRANT redborder TO $DB_ADMINUSER;"
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE DATABASE redborder OWNER redborder;"
+  printf "%s\n" "CREATE USER redborder WITH PASSWORD '$REDBORDERDBPASS';" | psql -U $DB_ADMINUSER -h $DB_HOST
+  psql -U $DB_ADMINUSER -h $DB_HOST -c "DROP DATABASE IF EXISTS redborder;"
+  psql -U $DB_ADMINUSER -h $DB_HOST -c "GRANT redborder TO $DB_ADMINUSER;"
+  psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE DATABASE redborder OWNER redborder;"
 
   # radius DATABASE
-  printf "%s\n" "CREATE USER radius WITH PASSWORD '$RADIUSPASS';" | env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "DROP DATABASE IF EXISTS radius;"
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "GRANT radius TO $DB_ADMINUSER;"
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE DATABASE radius OWNER radius;"
+  printf "%s\n" "CREATE USER radius WITH PASSWORD '$RADIUSPASS';" | psql -U $DB_ADMINUSER -h $DB_HOST
+  psql -U $DB_ADMINUSER -h $DB_HOST -c "DROP DATABASE IF EXISTS radius;"
+  psql -U $DB_ADMINUSER -h $DB_HOST -c "GRANT radius TO $DB_ADMINUSER;"
+  psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE DATABASE radius OWNER radius;"
 
   # monitors DATABASE
-  printf "%s\n" "CREATE USER monitors WITH PASSWORD '$MONITORSPASS';" | env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "DROP DATABASE IF EXISTS monitors;"
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "GRANT monitors TO $DB_ADMINUSER;"
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE DATABASE monitors OWNER monitors;"
+  printf "%s\n" "CREATE USER monitors WITH PASSWORD '$MONITORSPASS';" | psql -U $DB_ADMINUSER -h $DB_HOST
+  psql -U $DB_ADMINUSER -h $DB_HOST -c "DROP DATABASE IF EXISTS monitors;"
+  psql -U $DB_ADMINUSER -h $DB_HOST -c "GRANT monitors TO $DB_ADMINUSER;"
+  psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE DATABASE monitors OWNER monitors;"
 
   # Replication User
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE USER rep REPLICATION LOGIN CONNECTION LIMIT 100;"
+  psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE USER rep REPLICATION LOGIN CONNECTION LIMIT 100;"
 
   # airflow DATABASE
-  printf "%s\n" "CREATE USER airflow WITH PASSWORD '$AIRFLOWPASS';" | env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "DROP DATABASE IF EXISTS airflow;"
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "GRANT airflow TO $DB_ADMINUSER;"
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE DATABASE airflow OWNER airflow;"
+  printf "%s\n" "CREATE USER airflow WITH PASSWORD '$AIRFLOWPASS';" | psql -U $DB_ADMINUSER -h $DB_HOST
+  psql -U $DB_ADMINUSER -h $DB_HOST -c "DROP DATABASE IF EXISTS airflow;"
+  psql -U $DB_ADMINUSER -h $DB_HOST -c "GRANT airflow TO $DB_ADMINUSER;"
+  psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE DATABASE airflow OWNER airflow;"
 
+  shred -u $PGPASSFILE
+  unset PGPASSFILE
 }
 
 function configure_sensor_nodes(){
@@ -622,12 +631,12 @@ echo "insecure_addon_compat false" >> /etc/opscode/chef-server.rb
 [ -f /run/redborder/chef-server-s3.rb ] && grep -vE "access_key_id|secret_access_key" /run/redborder/chef-server-s3.rb >> /etc/opscode/chef-server.rb
 
 # Set chef-server.rb configuration file (postgresql) and obtain database credentials
-if [ -f /etc/redborder/chef-server-postgresql.rb ]; then
-  grep -v "db_superuser_password" /etc/redborder/chef-server-postgresql.rb >> /etc/opscode/chef-server.rb
-  DB_ADMINUSER=$(cat /etc/redborder/chef-server-postgresql.rb | grep "db_superuser.]" | awk {'print $3'} | tr -d "\"")
-  DB_ADMINPASS=$(cat /etc/redborder/chef-server-postgresql.rb | grep "db_superuser_password.]" | awk {'print $3'}| tr -d "\"")
-  DB_HOST=$(cat /etc/redborder/chef-server-postgresql.rb | grep "vip.]" | awk {'print $3'}| tr -d "\"")
-  #rm -f /etc/redborder/chef-server-postgresql.rb
+if [ -f /run/redborder/chef-server-postgresql.rb ]; then
+  grep -v "db_superuser_password" /run/redborder/chef-server-postgresql.rb >> /etc/opscode/chef-server.rb
+  DB_ADMINUSER=$(cat /run/redborder/chef-server-postgresql.rb | grep "db_superuser.]" | awk {'print $3'} | tr -d "\"")
+  DB_ADMINPASS=$(cat /run/redborder/chef-server-postgresql.rb | grep "db_superuser_password.]" | awk {'print $3'}| tr -d "\"")
+  DB_HOST=$(cat /run/redborder/chef-server-postgresql.rb | grep "vip.]" | awk {'print $3'}| tr -d "\"")
+  #rm -f /run/redborder/chef-server-postgresql.rb
 else
   DB_ADMINUSER="opscode-pgsql"
   DB_ADMINPASS="" #TODO
@@ -646,7 +655,7 @@ for l in 'diff_disabled true' 'file_backup_path "/run/chef-backup"'; do
 done
 # secrets before the first reconfigure, via stdin (its prompt reads the value twice), not argv or env
 [ -s /etc/opscode/private-chef-secrets.json ] || install -m 0600 /dev/null /etc/opscode/private-chef-secrets.json
-if [ -f /etc/redborder/chef-server-postgresql.rb ]; then
+if [ -f /run/redborder/chef-server-postgresql.rb ]; then
   printf '%s\n%s\n' "$DB_ADMINPASS" "$DB_ADMINPASS" | chef_server_ctl set-db-superuser-password --yes
 fi
 if [ -f /run/redborder/chef-server-s3.rb ]; then
@@ -657,7 +666,7 @@ if [ -f /run/redborder/chef-server-s3.rb ]; then
   unset v
 fi
 chef_server_ctl reconfigure --chef-license=accept | tee -a /root/.install-chef-server.log
-shred -u /run/redborder/chef-server-s3.rb /etc/redborder/chef-server-postgresql.rb 2>/dev/null
+shred -u /run/redborder/chef-server-s3.rb /run/redborder/chef-server-postgresql.rb 2>/dev/null
 
 # TODO: check if this is the way or file acls
 [ -f /etc/opscode/private-chef-secrets.json ] && chown opscode. /etc/opscode/private-chef-secrets.json
