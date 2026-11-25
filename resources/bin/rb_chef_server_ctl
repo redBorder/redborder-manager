@@ -24,26 +24,31 @@ if [ ! -s $RUN ]; then
   exit $?
 fi
 
+# the agent may re-render $RUN meanwhile: changes are judged against this copy, or a stale one would go back
+BASE=$(mktemp -p $TMP base.XXXXXX) || exit 1
+trap 'shred -u $BASE' EXIT
+cp $RUN $BASE || exit 1
+
 case "$1" in
   reconfigure|upgrade|rotate-*)
-    if [ -e $ETC ] && ! cmp -s $ETC $RUN; then
+    if [ -e $ETC ] && ! cmp -s $ETC $BASE; then
       echo "rb_chef_server_ctl: $ETC differs from the OpenBao copy. If it is the newer one: rb_openbao internal chef-server-secrets < $ETC; else remove it" >&2
       exit 1
     fi
-    install -m 0600 -o opscode -g opscode $RUN $ETC || exit 1
+    install -m 0600 -o opscode -g opscode $BASE $ETC || exit 1
     WORK=$ETC
     ctl /usr/bin/chef-server-ctl "$@"
     ;;
   *)
-    WORK=$(mktemp -p $TMP secrets.XXXXXX) && cp $RUN $WORK || exit 1
+    WORK=$(mktemp -p $TMP secrets.XXXXXX) && cp $BASE $WORK || exit 1
     ctl SECRETS_FILE=$WORK /usr/bin/chef-server-ctl "$@"
     ;;
 esac
 rc=$?
 
 # into OpenBao via stdin, never argv
-if ! cmp -s $WORK $RUN; then
-  if ! /usr/bin/rb_openbao internal chef-server-secrets < $WORK; then
+if ! cmp -s $WORK $BASE; then
+  if ! /usr/bin/rb_openbao internal chef-server-secrets $BASE < $WORK; then
     echo "rb_chef_server_ctl: could not store the changed secrets in OpenBao; they are in $WORK: rb_openbao internal chef-server-secrets < $WORK" >&2
     exit 1
   fi
