@@ -29,6 +29,7 @@ CLIENT_KEY = '/etc/chef/client.pem'.freeze
 RUN_CLIENT_KEY = '/run/rb-secrets/chef-client/client.pem'.freeze
 RUN_DATA_BAG_SECRET = '/run/rb-secrets/chef-databag/encrypted_data_bag_secret'.freeze
 CHEF_SERVER_SECRETS = '/etc/opscode/private-chef-secrets.json'.freeze
+CHEF_SERVER_SECRETS_RUN = '/run/rb-secrets/chef-server/private-chef-secrets.json'.freeze
 CHEF_SERVER_RB = '/etc/opscode/chef-server.rb'.freeze
 CHEF_SERVER_RB_SECRET = /^(bookshelf\['(access_key_id|secret_access_key)'\]|postgresql\['db_superuser_password'\])\s*=/.freeze
 CERT_APPS = %w(s3 erchef http2k redborder-hub webui rb-aioutliers).freeze
@@ -94,7 +95,7 @@ openbao_recipe = ->(n) { "#{client_rb}; chef-client --no-color -o 'role[#{n}],re
 step "Installing OpenBao on #{managers.join(', ')} (several minutes)"
 system(openbao_recipe.call(host)) || die('chef-client for OpenBao failed here (see /root/.openbao-migrate-chef.log)')
 system('systemctl stop chef-client')
-failed = peers.map { |n| Thread.new { [n, on_node(n, "#{openbao_recipe.call(n)}; systemctl stop chef-client")] } }.map(&:value).reject { |_, ok| ok }.map(&:first)
+failed = peers.map { |n| Thread.new { [n, on_node(n, "#{openbao_recipe.call(n)}; rc=$?; systemctl stop chef-client; exit $rc")] } }.map(&:value).reject { |_, ok| ok }.map(&:first)
 die "chef-client for OpenBao failed on #{failed.join(', ')} (see /root/.openbao-migrate-chef.log there)" unless failed.empty?
 status = JSON.parse(`BAO_ADDR=unix:///run/openbao/openbao.sock /usr/bin/bao status -format=json 2>/dev/null`) rescue nil
 die 'OpenBao does not answer on /run/openbao/openbao.sock (see /root/.openbao-migrate-chef.log)' unless status
@@ -194,9 +195,9 @@ if File.file?(DATA_BAG_SECRET) && !File.symlink?(DATA_BAG_SECRET)
   add.call('cert_data_bag_secret', 'key' => File.read(DATA_BAG_SECRET))
 end
 
-# the next Chef run renders it into /run and shreds this copy
+# the next Chef run renders it into /run and shreds this copy; once rendered, OpenBao has the newer one
 chef_server_here = system('systemctl -q is-enabled opscode-erchef')
-if File.file?(CHEF_SERVER_SECRETS) && chef_server_here
+if File.file?(CHEF_SERVER_SECRETS) && chef_server_here && !File.exist?(CHEF_SERVER_SECRETS_RUN)
   add.call('chef_server', 'secrets_json' => File.read(CHEF_SERVER_SECRETS))
 end
 
@@ -342,9 +343,10 @@ end
 # 7. Chef: every service switches to /run files
 #################################################
 step 'Running chef-client twice here, then once on the other managers (output in /root/.openbao-migrate-chef.log)'
+here_ok = false
 2.times do |i|
-  ok = system("chef-client --no-color >> /root/.openbao-migrate-chef.log 2>&1")
-  puts "  run #{i + 1}: #{ok ? 'ok' : 'FAILED (see the log)'}"
+  here_ok = system("chef-client --no-color >> /root/.openbao-migrate-chef.log 2>&1")
+  puts "  run #{i + 1}: #{here_ok ? 'ok' : 'FAILED (see the log)'}"
   system('systemctl stop chef-client') # the run starts the daemon again; its own run would follow this one
 end
 system('systemctl start chef-client')
@@ -353,6 +355,7 @@ chef_failed = peers.map do |n|
   Thread.new { [n, on_node(n, 'chef-client --no-color >> /root/.openbao-migrate-chef.log 2>&1')] }
 end.map(&:value).reject { |_, ok| ok }.map(&:first)
 peers.each { |n| puts "  #{n}: #{chef_failed.include?(n) ? 'FAILED (see /root/.openbao-migrate-chef.log there)' : 'ok'}" }
+chef_failed.unshift(host) unless here_ok
 
 #########################################################
 # 8. Cleanup: scan knows every value now (all in OpenBao)
