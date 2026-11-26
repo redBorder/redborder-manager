@@ -6,8 +6,8 @@ source /etc/profile
 source $RBLIB/rb_manager_functions.sh
 source $RBETC/rb_init_conf.conf
 
-function chef_server_ctl() {
-  $RBBIN/rb_chef_server_ctl "$@"
+function cinc_server_ctl() {
+  $RBBIN/rb_cinc_server_ctl "$@"
 }
 
 function configure_db(){
@@ -95,7 +95,7 @@ function seed(){
 function configure_dataBags(){
 
   # Chef server configuration file
-  ERCHEFCFG="/opt/opscode/embedded/service/opscode-erchef/sys.config"
+  ERCHEFCFG="/opt/cinc-project/embedded/service/opscode-erchef/sys.config"
   #S3INITCONF="${RBETC}/s3_init_conf.yml"
   S3INITCONF=$(if [ -f "${RBETC}/s3_init_conf.yml" ]; then echo "${RBETC}/s3_init_conf.yml"; else echo "${RBETC}/rb_init_conf.yml"; fi)
   S3MALWAREINITCONF=$(if [ -f "${RBETC}/s3_malware_init_conf.yml" ]; then echo "${RBETC}/s3_malware_init_conf.yml"; else echo "${RBETC}/rb_malware_init_conf.yml"; fi)
@@ -111,17 +111,16 @@ function configure_dataBags(){
   ( umask 077; mkdir -p /run/rb_openbao/seed
     ruby -rjson -e 'print({ "key" => File.read(ARGV[0]) }.to_json)' /run/rb-secrets/chef-databag/encrypted_data_bag_secret > /run/rb_openbao/seed/cert_data_bag_secret.json )
 
-  # Chef middleware configurations
-  OCID_DBCFG="/opt/opscode/embedded/service/oc_id/config/database.yml"
-  OCBIFROST_DBCFG="/opt/opscode/embedded/service/oc_bifrost/sys.config"
-
   # Obtaining chef database current configuration
   OPSCODE_DBHOST="`grep {db_host $ERCHEFCFG | sed 's/[^"]*"//' | sed 's/"},[ ]*$//'`"
   [ "x$OPSCODE_DBHOST" == "x127.0.0.1" ] && OPSCODE_DBHOST=$IPLEADER
   OPSCODE_DBPORT="`grep {db_port $ERCHEFCFG |sed 's/.*{db_port, //' | sed 's/},//'`"
-  OPSCODE_DBPASS="`grep {db_pass $ERCHEFCFG | sed 's/[^"]*"//' | sed 's/"},[ ]*$//'`"
-  OPSCODE_OCID_PASS="`grep password $OCID_DBCFG | sed 's/ password: //' | tr -d ' '`"
-  OPSCODE_OCBIFROST_PASS="`grep db_pass $OCBIFROST_DBCFG | sed 's/[^"]*"//' | sed 's/"},[ ]*$//' | sed 's/" },//'`"
+  # The database passwords are not in sys.config / database.yml: erchef, oc_bifrost and oc_id read
+  # them from the veil secrets (database.yml only has a placeholder and, in Cinc 15.10, a comment
+  # line with the word "password" that broke the JSON of the data bag). Read the real ones.
+  OPSCODE_DBPASS="$(cinc_server_ctl show-secret opscode_erchef sql_password 2>/dev/null)"
+  OPSCODE_OCID_PASS="$(cinc_server_ctl show-secret oc_id sql_password 2>/dev/null)"
+  OPSCODE_OCBIFROST_PASS="$(cinc_server_ctl show-secret oc_bifrost sql_password 2>/dev/null)"
 
   # Obtaining chef cookbook storage current configuration
   S3KEY="`grep -A 4 '^s3:' ${S3INITCONF} | grep access_key  | awk '{print $2}'`"
@@ -319,6 +318,25 @@ _RBEOF_
 }
 _RBEOF_
 
+
+  #hub tokens: unique per installation. The auth token is shared by the hubs of the
+  #cluster and only readable by managers (passwords bag). The registration token is
+  #used by satellites to enrol their key, so proxies must be able to read it (rBglobal bag)
+  HUB_AUTH_TOKEN="`< /dev/urandom tr -dc A-Za-z0-9 | head -c64 | sed 's/ //g'`"
+  cat > /var/chef/data/data_bag_encrypted/passwords/hub.json <<-_RBEOF_
+{
+  "id": "hub",
+  "auth_token": "$HUB_AUTH_TOKEN"
+}
+_RBEOF_
+
+  HUB_REGISTRATION_TOKEN="`< /dev/urandom tr -dc A-Za-z0-9 | head -c64 | sed 's/ //g'`"
+  cat > /var/chef/data/data_bag/rBglobal/hub.json <<-_RBEOF_
+{
+  "id": "hub",
+  "registration_token": "$HUB_REGISTRATION_TOKEN"
+}
+_RBEOF_
 
   #drill password token
   DRILL_SECRET="`< /dev/urandom tr -dc A-Za-z0-9 | head -c128 | sed 's/ //g'`"
@@ -541,9 +559,9 @@ function configure_leader(){
 
   # Copy web certificates (use only chef-server certificate) #CHECK #??#
   mkdir -p /root/.chef/trusted_certs/
-  rsync /var/opt/opscode/nginx/ca/*.crt /root/.chef/trusted_certs/
+  rsync /var/opt/cinc-project/nginx/ca/*.crt /root/.chef/trusted_certs/
   mkdir -p /home/redborder/.chef/trusted_certs/
-  rsync /var/opt/opscode/nginx/ca/*.crt /home/redborder/.chef/trusted_certs/
+  rsync /var/opt/cinc-project/nginx/ca/*.crt /home/redborder/.chef/trusted_certs/
   chown -R redborder:redborder /home/redborder/.chef
 
   # Clean yum data (to install packages from chef)
@@ -567,14 +585,14 @@ function configure_leader(){
   fi
 
   # Replace chef-server SV init scripts by systemd scripts
-  chef_server_ctl graceful-kill &>/dev/null
-  if [ "$(ls -A /opt/opscode/service)" ]; then
+  cinc_server_ctl graceful-kill &>/dev/null
+  if [ "$(ls -A /opt/cinc-project/service)" ]; then
     e_title "Stopping default private-chef-server services"
-    chef_server_ctl stop &>/dev/null
+    cinc_server_ctl stop &>/dev/null
     e_title "Starting systemd chef-server services"
-    for i in `ls /opt/opscode/service/ | sed 's/opscode-//g'`;do
+    for i in `ls /opt/cinc-project/service/ | sed 's/opscode-//g'`;do
       systemctl enable opscode-$i &>/dev/null && systemctl start opscode-$i &>/dev/null
-      rm -rf /opt/opscode/service/$i &>/dev/null
+      rm -rf /opt/cinc-project/service/$i &>/dev/null
     done
   fi
 
@@ -618,21 +636,22 @@ grep -q erchef.${cdomain} /etc/hosts
 set_external_service_names
 
 # Chef server Installation
-e_title "Installing Chef-Server from repository"
-yum install -y redborder-chef-server
+e_title "Installing Cinc-Server from repository"
+yum install -y redborder-cinc-server
 
 # Read S3 & Postgresql configuration
 rb_init_chef
 
-# secrets only in private-chef-secrets.json, not in chef-server.rb or chef-server-running.json
-echo "insecure_addon_compat false" >> /etc/opscode/chef-server.rb
+# secrets only in private-cinc-secrets.json, not in cinc-server.rb or chef-server-running.json
+mkdir -p /etc/cinc-project
+echo "insecure_addon_compat false" >> /etc/cinc-project/cinc-server.rb
 
 # Set chef-server.rb configuration file (S3)
-[ -f /run/redborder/chef-server-s3.rb ] && grep -vE "access_key_id|secret_access_key" /run/redborder/chef-server-s3.rb >> /etc/opscode/chef-server.rb
+[ -f /run/redborder/chef-server-s3.rb ] && grep -vE "access_key_id|secret_access_key" /run/redborder/chef-server-s3.rb >> /etc/cinc-project/cinc-server.rb
 
 # Set chef-server.rb configuration file (postgresql) and obtain database credentials
 if [ -f /run/redborder/chef-server-postgresql.rb ]; then
-  grep -v "db_superuser_password" /run/redborder/chef-server-postgresql.rb >> /etc/opscode/chef-server.rb
+  grep -v "db_superuser_password" /run/redborder/chef-server-postgresql.rb >> /etc/cinc-project/cinc-server.rb
   DB_ADMINUSER=$(cat /run/redborder/chef-server-postgresql.rb | grep "db_superuser.]" | awk {'print $3'} | tr -d "\"")
   DB_ADMINPASS=$(cat /run/redborder/chef-server-postgresql.rb | grep "db_superuser_password.]" | awk {'print $3'}| tr -d "\"")
   DB_HOST=$(cat /run/redborder/chef-server-postgresql.rb | grep "vip.]" | awk {'print $3'}| tr -d "\"")
@@ -644,32 +663,32 @@ else
 fi
 
 # Set chef-server internal nginx port to 4443
-echo "nginx['ssl_port'] = 4443" >> /etc/opscode/chef-server.rb
-echo "nginx['non_ssl_port'] = 4480" >> /etc/opscode/chef-server.rb
+echo "nginx['ssl_port'] = 4443" >> /etc/cinc-project/cinc-server.rb
+echo "nginx['non_ssl_port'] = 4480" >> /etc/cinc-project/cinc-server.rb
 
 # Chef server initial configuration
-e_title "Configuring Chef-Server"
-# chef-server-ctl runs its own Chef: no diffs in its log, no backups on disk
+e_title "Configuring Cinc-Server"
+# cinc-server-ctl runs its own Chef: no diffs in its log, no backups on disk
 for l in 'diff_disabled true' 'file_backup_path "/run/chef-backup"'; do
-  grep -qxF "$l" /opt/opscode/embedded/cookbooks/solo.rb || echo "$l" >> /opt/opscode/embedded/cookbooks/solo.rb
+  grep -qxF "$l" /opt/cinc-project/embedded/cookbooks/solo.rb || echo "$l" >> /opt/cinc-project/embedded/cookbooks/solo.rb
 done
 # secrets before the first reconfigure, via stdin (its prompt reads the value twice), not argv or env
-[ -s /etc/opscode/private-chef-secrets.json ] || install -m 0600 /dev/null /etc/opscode/private-chef-secrets.json
+[ -s /etc/cinc-project/private-cinc-secrets.json ] || install -m 0600 /dev/null /etc/cinc-project/private-cinc-secrets.json
 if [ -f /run/redborder/chef-server-postgresql.rb ]; then
-  printf '%s\n%s\n' "$DB_ADMINPASS" "$DB_ADMINPASS" | chef_server_ctl set-db-superuser-password --yes
+  printf '%s\n%s\n' "$DB_ADMINPASS" "$DB_ADMINPASS" | cinc_server_ctl set-db-superuser-password --yes
 fi
 if [ -f /run/redborder/chef-server-s3.rb ]; then
   for k in access_key_id secret_access_key; do
     v=$(sed -n "s/^bookshelf\['$k'\] = \"\(.*\)\"$/\1/p" /run/redborder/chef-server-s3.rb)
-    printf '%s\n%s\n' "$v" "$v" | chef_server_ctl set-secret bookshelf $k
+    printf '%s\n%s\n' "$v" "$v" | cinc_server_ctl set-secret bookshelf $k
   done
   unset v
 fi
-chef_server_ctl reconfigure --chef-license=accept | tee -a /root/.install-chef-server.log
+cinc_server_ctl reconfigure | tee -a /root/.install-cinc-server.log
 shred -u /run/redborder/chef-server-s3.rb /run/redborder/chef-server-postgresql.rb 2>/dev/null
 
 # TODO: check if this is the way or file acls
-[ -f /etc/opscode/private-chef-secrets.json ] && chown opscode. /etc/opscode/private-chef-secrets.json
+[ -f /etc/cinc-project/private-cinc-secrets.json ] && chown cinc. /etc/cinc-project/private-cinc-secrets.json
 
 # TODO: Check why we need to sleep here
 echo "Sleeping for 30 seconds"
@@ -677,17 +696,17 @@ sleep 30
 
 # Chef user creation
 # $ chef-server-ctl user-create USER_NAME FIRST_NAME LAST_NAME EMAIL 'PASSWORD' --filename FILE_NAME
-chef_server_ctl user-create $CHEFUSER $CHEFUSER $CHEFUSER $CHEFUSER@$cdomain \'$CHEFPASS\' --filename /etc/opscode/$CHEFUSER.pem
+cinc_server_ctl user-create $CHEFUSER $CHEFUSER $CHEFUSER $CHEFUSER@$cdomain \'$CHEFPASS\' --filename /etc/cinc-project/$CHEFUSER.pem
 # Chef organization creation
 # $ chef-server-ctl org-create short_name 'full_organization_name' --association_user user_name --filename ORGANIZATION-validator.pem
-chef_server_ctl org-create $CHEFORG \'$CHEFORG\' --association_user $CHEFUSER --filename /etc/opscode/$CHEFORG-validator.pem
+cinc_server_ctl org-create $CHEFORG \'$CHEFORG\' --association_user $CHEFUSER --filename /etc/cinc-project/$CHEFORG-validator.pem
 
 # the next Chef run shreds this copy once OpenBao has it
-ruby -rjson -e 'print({ "secrets_json" => File.read(ARGV[0]) }.to_json)' /etc/opscode/private-chef-secrets.json | seed chef_server
+ruby -rjson -e 'print({ "secrets_json" => File.read(ARGV[0]) }.to_json)' /etc/cinc-project/private-cinc-secrets.json | seed chef_server
 
 # Copy and create certs
-[ ! -f /etc/chef/$CHEFUSER.pem ] && cp /etc/opscode/$CHEFUSER.pem /etc/chef
-[ ! -f /etc/chef/$CHEFORG-validator.pem ] && cp /etc/opscode/$CHEFORG-validator.pem /etc/chef/$CHEFORG-validator.pem
+[ ! -f /etc/chef/$CHEFUSER.pem ] && cp /etc/cinc-project/$CHEFUSER.pem /etc/chef
+[ ! -f /etc/chef/$CHEFORG-validator.pem ] && cp /etc/cinc-project/$CHEFORG-validator.pem /etc/chef/$CHEFORG-validator.pem
 
 # Knife configuration
 mkdir -p /root/.chef
@@ -711,7 +730,7 @@ sed -i "s/client\.pem/admin\.pem/g" /root/.chef/knife.rb
 # Configure LEADER
 configure_leader
 
-#rm -f /etc/opscode/chef-server.rb
+#rm -f /etc/cinc-project/cinc-server.rb
 rm -f /var/lock/leader-configuring.lock
 
 e_title "Enabling chef-client service"
