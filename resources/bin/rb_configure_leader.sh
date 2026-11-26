@@ -646,16 +646,15 @@ rb_init_chef
 mkdir -p /etc/cinc-project
 echo "insecure_addon_compat false" >> /etc/cinc-project/cinc-server.rb
 
-# Set chef-server.rb configuration file (S3)
+# Set cinc-server.rb configuration file (S3)
 [ -f /run/redborder/chef-server-s3.rb ] && grep -vE "access_key_id|secret_access_key" /run/redborder/chef-server-s3.rb >> /etc/cinc-project/cinc-server.rb
 
-# Set chef-server.rb configuration file (postgresql) and obtain database credentials
+# Set cinc-server.rb configuration file (postgresql) and obtain database credentials
 if [ -f /run/redborder/chef-server-postgresql.rb ]; then
   grep -v "db_superuser_password" /run/redborder/chef-server-postgresql.rb >> /etc/cinc-project/cinc-server.rb
   DB_ADMINUSER=$(cat /run/redborder/chef-server-postgresql.rb | grep "db_superuser.]" | awk {'print $3'} | tr -d "\"")
   DB_ADMINPASS=$(cat /run/redborder/chef-server-postgresql.rb | grep "db_superuser_password.]" | awk {'print $3'}| tr -d "\"")
   DB_HOST=$(cat /run/redborder/chef-server-postgresql.rb | grep "vip.]" | awk {'print $3'}| tr -d "\"")
-  #rm -f /run/redborder/chef-server-postgresql.rb
 else
   DB_ADMINUSER="opscode-pgsql"
   DB_ADMINPASS="" #TODO
