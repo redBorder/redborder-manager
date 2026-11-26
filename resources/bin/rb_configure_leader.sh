@@ -269,13 +269,10 @@ _RBEOF2_
 }
 _RBEOF2_
 
-  # Vault passwords
-  # not a secret: HASH_KEY is the same fixed value on every install
-  cat > /var/chef/data/data_bag_encrypted/passwords/vault.json <<-_RBEOF_
+  # Vault hash key
+  seed vault <<-_RBEOF_
 {
-  "id": "vault",
-  "hash_key": "$HASH_KEY",
-  "hash_function": "$HASH_FUNCTION"
+  "hash_key": "$HASH_KEY"
 }
 _RBEOF_
 
@@ -320,12 +317,11 @@ _RBEOF_
 
 
   #hub tokens: unique per installation. The auth token is shared by the hubs of the
-  #cluster and only readable by managers (passwords bag). The registration token is
-  #used by satellites to enrol their key, so proxies must be able to read it (rBglobal bag)
+  #cluster (in OpenBao secret/hub). The registration token is used by satellites to
+  #enrol their key, so proxies must be able to read it (rBglobal bag).
   HUB_AUTH_TOKEN="`< /dev/urandom tr -dc A-Za-z0-9 | head -c64 | sed 's/ //g'`"
-  cat > /var/chef/data/data_bag_encrypted/passwords/hub.json <<-_RBEOF_
+  seed hub <<-_RBEOF_
 {
-  "id": "hub",
   "auth_token": "$HUB_AUTH_TOKEN"
 }
 _RBEOF_
@@ -469,18 +465,6 @@ LICMODE=$(head -n 1 /etc/licmode 2>/dev/null)
   "mode": "$LICMODE"
 }
 _RBEOF2_
-
-  ## Initial certificate for certs data bag
-
-  ## Create root pem from the chef server admin.pem
-  mkdir -p /var/chef/data/data_bag_encrypted/certs
-  cat > /var/chef/data/data_bag_encrypted/certs/root.json <<-_RBEOF_
-{
-  "id": "root",
-  "certname": "root",
-  "private_rsa": "`cat /etc/chef/admin.pem | tr '\n' '|' | sed 's/|/\\\\n/g'`"
-}
-_RBEOF_
 }
 
 function create_buckets(){

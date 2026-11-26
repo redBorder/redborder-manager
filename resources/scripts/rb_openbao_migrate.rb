@@ -174,6 +174,8 @@ add = lambda do |path, fields|
 end
 
 (d, = load_item.call('passwords', 'redis')) && add.call('redis', 'pass' => d['pass'])
+(d, = load_item.call('passwords', 'hub')) && add.call('hub', 'auth_token' => d['auth_token'])
+(d, = load_item.call('passwords', 'vault')) && add.call('vault', 'hash_key' => d['hash_key'])
 %w(db_redborder db_druid db_radius db_airflow vrrp).each do |i|
   (d, = load_item.call('passwords', i)) && add.call(i, 'pass' => d['pass'])
 end
@@ -293,6 +295,8 @@ strip_fields = lambda do |bag, id, fields|
 end
 
 delete_item.call('passwords', 'redis')
+delete_item.call('passwords', 'hub')
+delete_item.call('passwords', 'vault')
 delete_item.call('passwords', 'webui_secret')
 %w(db_redborder db_druid db_radius db_airflow vrrp).each { |i| strip_fields.call('passwords', i, %w(pass)) }
 strip_fields.call('passwords', 's3', %w(s3_access_key_id s3_secret_key_id)) if onprem_s3
@@ -307,6 +311,7 @@ if (d, = load_item.call('rBglobal', 'malware-bucket')) && d['s3_malware_secret_k
   end
 end
 CERT_APPS.each { |app| strip_fields.call('certs', app, ["#{app}_key"]) }
+delete_item.call('certs', 'root')
 delete_item.call('certs', 'rsa_pem')
 delete_item.call('certs', 'nginx') # unused, held an unencrypted private key
 
