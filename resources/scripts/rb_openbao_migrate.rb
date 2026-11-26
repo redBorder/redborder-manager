@@ -396,6 +396,9 @@ files.each do |f|
   end
   puts "  redacted: #{f}"
 end
+redact_cinc = '/usr/lib/redborder/scripts/rb_redact_cinc_logs.py'
+system(redact_cinc)
+peers.each { |n| on_node(n, redact_cinc) }
 others.each { |f| puts "  STILL CONTAINS A SECRET (check by hand): #{f}" }
 
 if options[:vacuum_journal]
