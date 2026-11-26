@@ -28,10 +28,12 @@ DATA_BAG_SECRET = '/etc/chef/encrypted_data_bag_secret'.freeze
 CLIENT_KEY = '/etc/chef/client.pem'.freeze
 RUN_CLIENT_KEY = '/run/rb-secrets/chef-client/client.pem'.freeze
 RUN_DATA_BAG_SECRET = '/run/rb-secrets/chef-databag/encrypted_data_bag_secret'.freeze
-CHEF_SERVER_SECRETS = '/etc/opscode/private-chef-secrets.json'.freeze
-CHEF_SERVER_SECRETS_RUN = '/run/rb-secrets/chef-server/private-chef-secrets.json'.freeze
-CHEF_SERVER_RB = '/etc/opscode/chef-server.rb'.freeze
-CHEF_SERVER_SOLO = '/opt/opscode/embedded/cookbooks/solo.rb'.freeze
+CHEF_SERVER_SECRETS = '/etc/cinc-project/private-cinc-secrets.json'.freeze
+CHEF_SERVER_SECRETS_RUN = '/run/rb-secrets/cinc-server/private-cinc-secrets.json'.freeze
+CHEF_SERVER_RB = '/etc/cinc-project/cinc-server.rb'.freeze
+CHEF_SERVER_SOLO = '/opt/cinc-project/embedded/cookbooks/solo.rb'.freeze
+# rb_migrate_to_cinc.sh keeps the Chef server's configuration, keys and secrets for a rollback to Chef
+CHEF_LEFTOVERS = '/etc/opscode /var/opt/opscode/nginx/ca /var/backups/rb_migrate_to_cinc-* /root/cinc-server-config.tgz'.freeze
 CHEF_SERVER_RB_SECRET = /^(bookshelf\['(access_key_id|secret_access_key)'\]|postgresql\['db_superuser_password'\])\s*=/.freeze
 CERT_APPS = %w(s3 erchef http2k redborder-hub webui rb-aioutliers).freeze
 LOG_FILE = /\A(\/var\/log\/|\/root\/\.install-.*\.log\z)/
@@ -48,6 +50,7 @@ die 'run as root' unless Process.uid.zero?
 at_exit { system('systemctl start chef-client') if $chef_stopped }
 die 'run in an interactive terminal (the unseal key is asked)' unless $stdin.tty?
 die '/usr/bin/rb_openbao not found: dnf update from the repo with the OpenBao packages first' unless File.executable?('/usr/bin/rb_openbao')
+die 'this manager still runs Chef: migrate it to Cinc first (rb_migrate_to_cinc.sh)' if File.directory?('/opt/opscode/bin') && !File.directory?('/opt/cinc-project')
 
 Chef::Config.from_file('/etc/chef/client.rb')
 Chef::Config[:node_name] = 'admin'
@@ -217,12 +220,12 @@ else
   # A chef-client run in the middle (old mode, fields already gone) would render empty passwords
   system('systemctl stop chef-client') && ($chef_stopped = true)
 
-  # old installers appended the S3 keys and the DB superuser password to chef-server.rb
+  # old installers appended the S3 keys and the DB superuser password to chef-server.rb (now cinc-server.rb)
   chef_server_rb = File.file?(CHEF_SERVER_RB) ? File.read(CHEF_SERVER_RB) : ''
   if chef_server_here && (chef_server_rb.match?(CHEF_SERVER_RB_SECRET) || !chef_server_rb.include?('insecure_addon_compat false'))
-    step 'Chef server secrets out of chef-server.rb'
+    step 'Chef server secrets out of cinc-server.rb'
     value = ->(attr, key) { chef_server_rb[/^#{attr}\['#{key}'\]\s*=\s*["']([^"']*)["']/, 1] }
-    ctl = '/usr/lib/redborder/bin/rb_chef_server_ctl'
+    ctl = '/usr/lib/redborder/bin/rb_cinc_server_ctl'
     # the secret goes to its prompt, which reads it twice; never argv or env
     ctl_stdin = lambda do |secret, *args|
       IO.popen([ctl, *args], 'w', out: File::NULL) { |io| io.write("#{secret}\n#{secret}\n") }
@@ -231,11 +234,11 @@ else
     keys = %w[access_key_id secret_access_key].to_h { |k| [k, value.call('bookshelf', k)] }
     if keys.values.all?
       keys.all? { |k, v| ctl_stdin.call(v, 'set-secret', 'bookshelf', k) } ||
-        die('chef-server-ctl set-secret bookshelf failed: nothing else was changed')
+        die('cinc-server-ctl set-secret bookshelf failed: nothing else was changed')
     end
     if (pass = value.call('postgresql', 'db_superuser_password'))
       ctl_stdin.call(pass, 'set-db-superuser-password', '--yes') ||
-        die('chef-server-ctl set-db-superuser-password failed: nothing else was changed')
+        die('cinc-server-ctl set-db-superuser-password failed: nothing else was changed')
     end
     kept = chef_server_rb.lines.reject { |l| l.match?(CHEF_SERVER_RB_SECRET) || l.start_with?('insecure_addon_compat') }
     File.write(CHEF_SERVER_RB, "insecure_addon_compat false\n#{kept.join}")
@@ -244,9 +247,9 @@ else
       solo = File.read(CHEF_SERVER_SOLO).gsub(/^(diff_disabled|file_backup_path)\s.*\n/, '')
       File.write(CHEF_SERVER_SOLO, "#{solo}diff_disabled true\nfile_backup_path \"/run/chef-backup\"\n")
     end
-    system("#{ctl} reconfigure --chef-license=accept >> /root/.openbao-migrate-chef.log 2>&1") ||
-      die('chef-server-ctl reconfigure failed (see /root/.openbao-migrate-chef.log)')
-    puts '  chef-server.rb: secret lines removed, insecure_addon_compat false, values in the secrets file'
+    system("#{ctl} reconfigure >> /root/.openbao-migrate-chef.log 2>&1") ||
+      die('cinc-server-ctl reconfigure failed (see /root/.openbao-migrate-chef.log)')
+    puts '  cinc-server.rb: secret lines removed, insecure_addon_compat false, values in the secrets file'
     found['chef_server'] = { 'secrets_json' => File.read(CHEF_SERVER_SECRETS) }
   end
 
@@ -337,6 +340,9 @@ if File.file?(CHEF_SERVER_SECRETS) && !chef_server_here && !system('systemctl -q
   system('shred', '-u', CHEF_SERVER_SECRETS) || die("could not shred #{CHEF_SERVER_SECRETS}")
   puts "  shredded (unused here): #{CHEF_SERVER_SECRETS}"
 end
+leftovers = %(for p in #{CHEF_LEFTOVERS}; do [ -e "$p" ] || continue; find "$p" -type f -exec shred -u {} + && rm -rf "$p" && echo "  $(hostname -s): shredded $p"; done)
+system(leftovers)
+peers.each { |n| on_node(n, leftovers) }
 # Chef renders the S3 keys into /run; chef-server-{s3,postgresql}.rb were only install inputs
 %w(/root/.s3cfg_initial /root/.s3cfg_malware_initial /root/.mcli/config.json /etc/redborder/s3_init_conf.yml
    /etc/redborder/s3_malware_init_conf.yml /etc/redborder/chef-server-s3.rb /etc/redborder/chef-server-postgresql.rb).each do |f|
