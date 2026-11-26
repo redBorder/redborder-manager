@@ -1,0 +1,58 @@
+#!/bin/bash
+# cinc-server-ctl for redborder: use it instead of cinc-server-ctl.
+# - no rvm gems (incompatible with the embedded Ruby), temp files in /run
+# - OpenBao mode: works on a copy of the agent-rendered secrets file; a changed file goes back to OpenBao
+
+RUN=/run/rb-secrets/cinc-server/private-cinc-secrets.json
+ETC=/etc/cinc-project/private-cinc-secrets.json
+TMP=/run/cinc-server-ctl
+
+ctl() {
+  env -u GEM_HOME -u GEM_PATH -u GEM_ROOT -u RUBYOPT -u RUBYLIB -u BUNDLE_GEMFILE \
+    TMPDIR=$TMP "$@"
+}
+
+mkdir -p -m 0700 $TMP
+
+if [ ! -s $RUN ]; then
+  # sealed: cinc-server-ctl would create new secrets for everything
+  if [ -e /etc/openbao-agent.d/cinc-server.hcl ] && [ ! -e $ETC ]; then
+    echo "rb_cinc_server_ctl: $RUN not rendered by openbao-agent (sealed? run rb_openbao unseal)" >&2
+    exit 1
+  fi
+  ctl /usr/bin/cinc-server-ctl "$@"
+  exit $?
+fi
+
+# the agent may re-render $RUN meanwhile: changes are judged against this copy, or a stale one would go back
+BASE=$(mktemp -p $TMP base.XXXXXX) || exit 1
+trap 'shred -u $BASE' EXIT
+cp $RUN $BASE || exit 1
+
+case "$1" in
+  reconfigure|upgrade|rotate-*)
+    if [ -e $ETC ] && ! cmp -s $ETC $BASE; then
+      echo "rb_cinc_server_ctl: $ETC differs from the OpenBao copy. If it is the newer one: rb_openbao internal chef-server-secrets < $ETC; else remove it" >&2
+      exit 1
+    fi
+    install -m 0600 -o cinc -g cinc $BASE $ETC || exit 1
+    WORK=$ETC
+    ctl /usr/bin/cinc-server-ctl "$@"
+    ;;
+  *)
+    WORK=$(mktemp -p $TMP secrets.XXXXXX) && cp $BASE $WORK || exit 1
+    ctl SECRETS_FILE=$WORK /usr/bin/cinc-server-ctl "$@"
+    ;;
+esac
+rc=$?
+
+# into OpenBao via stdin, never argv
+if ! cmp -s $WORK $BASE; then
+  if ! /usr/bin/rb_openbao internal chef-server-secrets $BASE < $WORK; then
+    echo "rb_cinc_server_ctl: could not store the changed secrets in OpenBao; they are in $WORK: rb_openbao internal chef-server-secrets < $WORK" >&2
+    exit 1
+  fi
+  install -m 0600 -o cinc -g cinc $WORK $RUN
+fi
+shred -u $WORK
+exit $rc
