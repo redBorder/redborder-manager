@@ -141,8 +141,14 @@ if peers.any?
   unless waiting.empty?
     puts "  joining #{waiting.join(', ')}"
     waiting.each do |n|
-      out, = Open3.capture2e('/usr/bin/rb_openbao', 'internal', 'unseal-node', n, stdin_data: "#{key}\n")
-      puts "  #{n}: #{out.lines.last.to_s.strip}"
+      # right after the init the new cluster sometimes refuses the first join: retry before giving up
+      out, st = nil
+      3.times do |i|
+        sleep 15 if i.positive?
+        out, st = Open3.capture2e('/usr/bin/rb_openbao', 'internal', 'unseal-node', n, stdin_data: "#{key}\n")
+        break if st.success?
+      end
+      puts st.success? ? "  #{n}: #{out.lines.last.to_s.strip}" : "  #{n}: unseal failed:\n#{out.gsub(/^/, '    ')}"
     end
     36.times { break if (peers - joined_managers).empty?; sleep 5 }
   end
