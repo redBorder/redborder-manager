@@ -109,18 +109,19 @@ if [ -d /var/lib/seaweedfs ]; then
   else ok "Disk /var/lib/seaweedfs" "$msg"; fi
 fi
 
-consul=$(curl -s -m 5 "http://localhost:8500/v1/health/service/s3" 2>/dev/null |
-  python3 -c 'import json,sys
-try:
-    print(" ".join("%s:%s(%s)" % (x["Node"]["Node"], x["Service"]["Port"], x["Checks"][0]["Status"]) for x in json.load(sys.stdin)))
-except Exception:
-    pass' 2>/dev/null)
-if [ -z "$consul" ]; then
-  warn "Consul service s3" "not registered (or Consul not available)"
-elif echo "$consul" | grep -qvE '^([^ ]+:8333\(passing\) ?)+$'; then
-  warn "Consul service s3" "$consul"
+s3_ips=$(getent ahostsv4 s3.service 2>/dev/null | awk '{print $1}' | sort -u | tr '\n' ' ')
+if [ -z "$s3_ips" ]; then
+  warn "Name s3.service" "not resolved (see /etc/hosts)"
 else
-  ok "Consul service s3" "$consul"
+  s3_down=""
+  for ip in $s3_ips; do
+    curl -s -o /dev/null -m 5 "http://$ip:8333/" 2>/dev/null || s3_down="$s3_down $ip"
+  done
+  if [ -n "$s3_down" ]; then
+    warn "Name s3.service" "${s3_ips}(S3 gateway not answering in:${s3_down})"
+  else
+    ok "Name s3.service" "$s3_ips"
+  fi
 fi
 
 if [ -z "$MASTERS" ]; then
