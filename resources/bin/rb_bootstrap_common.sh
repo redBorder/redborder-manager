@@ -19,7 +19,7 @@ function candidateModes() {
 #Default parameter values
 SERF_BIN=serf
 LEADER_TAG="leader=wait"
-READY_TAG="consul=ready"
+READY_TAG="cluster=ready"
 REQUIRED_KEY="_required="
 s3_TAG="s3_required=true"
 postgresql_TAG="postgresql_required=true"

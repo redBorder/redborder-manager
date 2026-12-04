@@ -571,7 +571,7 @@ cdomain=$(head -n 1 /etc/redborder/cdomain | tr '\n' ' ' | awk '{print $1}')
 # CHEF SERVER Installation & Configuration #
 ############################################
 
-# Add erchef domain /etc/hosts (consul is not ready at this moment)
+# Add erchef domain /etc/hosts (chef-client manages these names later, see rb_update_hosts.sh)
 grep -q erchef.${cdomain} /etc/hosts
 [ $? -ne 0 ] && echo "$IPLEADER  erchef.service.${cdomain}" >> /etc/hosts
 set_external_service_names

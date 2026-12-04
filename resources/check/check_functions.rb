@@ -66,15 +66,11 @@ def execute_command_on_node(node, command)
   `/usr/lib/redborder/bin/rb_manager_utils.sh -e -n #{node} -s "#{command}"`
 end
 
-def get_consul_members
-  nodes = []
-  uri = URI.parse("http://localhost:8500/v1/agent/members")
-  response = Net::HTTP.get_response(uri)
-  if response.code == "200"
-    ret = JSON.parse(response.body)
-    ret.map { |member| nodes << member["Name"]}
-  end
-  nodes
+def get_cluster_members
+  members = JSON.parse(`serf members -format json 2>/dev/null`)
+  members["members"].map { |member| member["name"] }
+rescue StandardError
+  []
 end
 
 def get_node(node_name)
@@ -85,7 +81,7 @@ def get_node(node_name)
 end
 
 def get_nodes_with_service(service=nil)
-  members = get_consul_members
+  members = get_cluster_members
   nodes = []
 
   if service.nil?
