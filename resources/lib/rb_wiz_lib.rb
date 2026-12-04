@@ -773,9 +773,9 @@ class SerfMcastConf < WizConf
 
 Please select the configuration type:
 
-    - Multicast: Configures the Serf agent to operate in Multicast mode. In this mode, Serf automatically discovers the cluster using a multicast address and the domain name as the cluster domain.
-
     - Unicast: Configures the Serf agent to operate in Unicast mode. In this mode, Serf attempts to join an existing cluster by scanning via ARP over the Synchronism network.
+
+    - Multicast: Configures the Serf agent to operate in Multicast mode. In this mode, Serf automatically discovers the cluster using a multicast address and the domain name as the cluster domain.
 
 In both modes, the Synchronism network is used to identify and bind to the appropriate network device.
 
@@ -783,15 +783,15 @@ EOF
         items = []
         radiolist_data = Struct.new(:tag, :item, :select)
         data = radiolist_data.new
-        data.tag = "Multicast"
-        data.item = "Multicast over a cluster domain"
+        data.tag = "Unicast"
+        data.item = "Unicast over the synchronism network"
         data.select = true # default
         items.push(data.to_a)
 
         data = radiolist_data.new
-        data.tag = "Unicast"
-        data.item = "Unicast over the synchronism network"
-        data.select = false # default
+        data.tag = "Multicast"
+        data.item = "Multicast over a cluster domain"
+        data.select = false
         items.push(data.to_a)
 
         dialog.title = "Communication Cluster Mode"
