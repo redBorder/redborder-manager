@@ -203,7 +203,7 @@ _RBEOF_
 }
 _RBEOF_
 
-  # on-prem S3 keys are already in OpenBao (cookbook-minio); external S3 keys stay here
+  # on-prem S3 keys are already in OpenBao (cookbook-seaweedfs); external S3 keys stay here
   if [ -f /etc/redborder/s3_init_conf.yml ]; then
     sed -i '/"s3_access_key_id"\|"s3_secret_key_id"/d' /var/chef/data/data_bag/passwords/s3.json
   fi
