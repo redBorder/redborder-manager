@@ -59,7 +59,7 @@ function upload_cookbook() {
 
 listCookbooks="rb-common rb-selinux rb-firewall zookeeper kafka druid http2k memcached cinc-server
                 nginx geoip webui snmp rbmonitor rbscanner redis drill airflow
-                rb-netflow2kafka rb-sflow2kafka logstash seaweedfs postgresql aerospike yara cape
+                rb-netflow2kafka rb-vortex rb-sflow2kafka seaweedfs postgresql aerospike yara cape
                 rsyslog freeradius rbnmsp n2klocd rbale rbcep k2http rblogstatter rb-arubacentral rbcgroup rb-flow-agent 
                 rb-chrony rb-clamav rb-postfix keepalived snort barnyard2 rbaioutliers snort3 mem2incident secor 
                 rb-druid-indexer rb-agents rb-reputation rb-net-tools vsftpd rb-alarm-engine rb-hub-satellite grr rb-license
