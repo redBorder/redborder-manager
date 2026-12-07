@@ -20,6 +20,7 @@ Requires: network-scripts network-scripts-teamd
 Requires: redborder-pythonlibs
 Requires: redborder-pythonpyenv
 Requires: ipmitool
+Requires: redborder-openbao
 
 Obsoletes: redborder-postgresql
 

@@ -60,8 +60,13 @@ $RBBIN/serf-query-file -q certificate-validator > /tmp/cert && mv -Z /tmp/cert /
 $RBBIN/serf-query-file -q certificate-admin > /tmp/cert && mv -Z /tmp/cert /etc/chef/admin.pem
 [ "x$?" != "x0" ] && error_title "ERROR getting admin.pem Chef certificate" && exit 1
 
-$RBBIN/serf-query-file -q databag-secret > /tmp/encrypted_data_bag_secret && mv -Z /tmp/encrypted_data_bag_secret /etc/chef/encrypted_data_bag_secret
-[ "x$?" != "x0" ] && error_title "ERROR getting encrypted_data_bag_secret Chef data bag secret" && exit 1
+# create the webui group now: its package comes later and its %pre keeps the group
+getent group webui >/dev/null || groupadd -r webui
+install -d -m 0711 /run/rb-secrets && install -d -m 0750 -g webui /run/rb-secrets/chef-databag /run/rb-secrets/chef-client
+( umask 027; $RBBIN/serf-query-file -q databag-secret > /run/rb-secrets/chef-databag/encrypted_data_bag_secret )
+[ "x$?" != "x0" -o ! -s /run/rb-secrets/chef-databag/encrypted_data_bag_secret ] && error_title "ERROR getting encrypted_data_bag_secret Chef data bag secret" && exit 1
+chgrp webui /run/rb-secrets/chef-databag/encrypted_data_bag_secret
+ln -sfn /run/rb-secrets/chef-databag/encrypted_data_bag_secret /etc/chef/encrypted_data_bag_secret
 
 #############################
 # CHEF CLIENT Configuration #
@@ -75,7 +80,13 @@ mkdir -p /root/.chef
 
 # Customize client.rb
 sed -i "s/\HOSTNAME/$CLIENTNAME/g" /etc/chef/client.rb
+# Chef: no diffs in logs, backups only in memory
+grep -q '^diff_disabled' /etc/chef/client.rb || echo 'diff_disabled true' >> /etc/chef/client.rb
+grep -q '^file_backup_path' /etc/chef/client.rb || echo 'file_backup_path "/run/chef-backup"' >> /etc/chef/client.rb
 sed -i "s|^chef_server_url .*|chef_server_url  \"https://erchef.service.$cdomain:4443/organizations/$CHEFORG\"|" /etc/chef/client.rb
+# chef-client refuses to write its key through a symlink (O_NOFOLLOW): use the /run path
+sed -i 's|^client_key .*|client_key       "/run/rb-secrets/chef-client/client.pem"|' /etc/chef/client.rb
+ln -sfn /run/rb-secrets/chef-client/client.pem /etc/chef/client.pem
 
 # Customize knife.rb
 sed -i "s/\HOSTNAME/admin/g" /root/.chef/knife.rb
@@ -117,8 +128,8 @@ knife group add client `hostname -s` admins &>/dev/null
 e_title "Configuring Chef-Client. Please wait...  "
 e_title "redborder install run $(date)" #>>/root/.install-chef-client.log
 chef-client #&>/root/.install-chef-client.log
-# Set client.pem as readable
-chmod a+r /etc/chef/client.pem
+# readable for the webui (Chef API)
+chgrp webui /run/rb-secrets/chef-client/client.pem && chmod 0640 /run/rb-secrets/chef-client/client.pem
 
 e_title "Enabling chef-client service"
 systemctl enable chef-client

@@ -9,6 +9,8 @@ PGUSER="rep"
 PGMASTERUSER="postgres"
 PGPORT=5432
 DATABASE="postgres"
+# Consul runs this as root; rep's password is in postgres' pgpass
+export PGPASSFILE=/var/lib/pgsql/.pgpass
 
 TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 ROLE=$(psql -h localhost -U "$PGUSER" -p "$PGPORT" -d "$DATABASE" -t -A \

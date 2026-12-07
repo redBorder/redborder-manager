@@ -6,11 +6,8 @@ source /etc/profile
 source $RBLIB/rb_manager_functions.sh
 source $RBETC/rb_init_conf.conf
 
-# cinc-server-ctl runs on the ruby embedded in cinc-server (3.1). It must not
-# see the gems of the rvm ruby loaded by /etc/profile (ruby-3.4.11): their
-# native extensions are not compatible with it ("incompatible library version")
 function cinc_server_ctl() {
-  env -u GEM_HOME -u GEM_PATH -u GEM_ROOT -u RUBYOPT -u RUBYLIB -u BUNDLE_GEMFILE /usr/bin/cinc-server-ctl "$@"
+  $RBBIN/rb_cinc_server_ctl "$@"
 }
 
 function configure_db(){
@@ -21,39 +18,48 @@ function configure_db(){
   [ "x$MONITORSPASS" == "x" ] && MONITORSPASS="`< /dev/urandom tr -dc A-Za-z0-9 | head -c128 | sed 's/ //g'`"
   [ "x$AIRFLOWPASS" == "x" ] && AIRFLOWPASS="`< /dev/urandom tr -dc A-Za-z0-9 | head -c128 | sed 's/ //g'`"
 
+  # the admin password in a pgpass file in tmpfs, not in psql's environment
+  mkdir -p -m 0700 /run/redborder
+  export PGPASSFILE=/run/redborder/pgpass
+  local pw=${DB_ADMINPASS//\\/\\\\}
+  (umask 077; printf '%s:*:*:%s:%s\n' "$DB_HOST" "$DB_ADMINUSER" "${pw//:/\\:}" > $PGPASSFILE)
+  unset pw
+
   # Druid DATABASE
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE USER druid WITH PASSWORD '$DRUIDDBPASS';"
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "DROP DATABASE IF EXISTS druid;"
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "GRANT druid TO $DB_ADMINUSER;"
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE DATABASE druid OWNER druid;"
+  printf "%s\n" "CREATE USER druid WITH PASSWORD '$DRUIDDBPASS';" | psql -U $DB_ADMINUSER -h $DB_HOST
+  psql -U $DB_ADMINUSER -h $DB_HOST -c "DROP DATABASE IF EXISTS druid;"
+  psql -U $DB_ADMINUSER -h $DB_HOST -c "GRANT druid TO $DB_ADMINUSER;"
+  psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE DATABASE druid OWNER druid;"
 
   # redborder DATABASE
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE USER redborder WITH PASSWORD '$REDBORDERDBPASS';"
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "DROP DATABASE IF EXISTS redborder;"
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "GRANT redborder TO $DB_ADMINUSER;"
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE DATABASE redborder OWNER redborder;"
+  printf "%s\n" "CREATE USER redborder WITH PASSWORD '$REDBORDERDBPASS';" | psql -U $DB_ADMINUSER -h $DB_HOST
+  psql -U $DB_ADMINUSER -h $DB_HOST -c "DROP DATABASE IF EXISTS redborder;"
+  psql -U $DB_ADMINUSER -h $DB_HOST -c "GRANT redborder TO $DB_ADMINUSER;"
+  psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE DATABASE redborder OWNER redborder;"
 
   # radius DATABASE
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE USER radius WITH PASSWORD '$RADIUSPASS';"
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "DROP DATABASE IF EXISTS radius;"
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "GRANT radius TO $DB_ADMINUSER;"
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE DATABASE radius OWNER radius;"
+  printf "%s\n" "CREATE USER radius WITH PASSWORD '$RADIUSPASS';" | psql -U $DB_ADMINUSER -h $DB_HOST
+  psql -U $DB_ADMINUSER -h $DB_HOST -c "DROP DATABASE IF EXISTS radius;"
+  psql -U $DB_ADMINUSER -h $DB_HOST -c "GRANT radius TO $DB_ADMINUSER;"
+  psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE DATABASE radius OWNER radius;"
 
   # monitors DATABASE
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE USER monitors WITH PASSWORD '$MONITORSPASS';"
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "DROP DATABASE IF EXISTS monitors;"
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "GRANT monitors TO $DB_ADMINUSER;"
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE DATABASE monitors OWNER monitors;"
+  printf "%s\n" "CREATE USER monitors WITH PASSWORD '$MONITORSPASS';" | psql -U $DB_ADMINUSER -h $DB_HOST
+  psql -U $DB_ADMINUSER -h $DB_HOST -c "DROP DATABASE IF EXISTS monitors;"
+  psql -U $DB_ADMINUSER -h $DB_HOST -c "GRANT monitors TO $DB_ADMINUSER;"
+  psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE DATABASE monitors OWNER monitors;"
 
   # Replication User
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE USER rep REPLICATION LOGIN CONNECTION LIMIT 100;"
+  psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE USER rep REPLICATION LOGIN CONNECTION LIMIT 100;"
 
   # airflow DATABASE
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE USER airflow WITH PASSWORD '$AIRFLOWPASS';"
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "DROP DATABASE IF EXISTS airflow;"
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "GRANT airflow TO $DB_ADMINUSER;"
-  env PGPASSWORD=$DB_ADMINPASS psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE DATABASE airflow OWNER airflow;"
+  printf "%s\n" "CREATE USER airflow WITH PASSWORD '$AIRFLOWPASS';" | psql -U $DB_ADMINUSER -h $DB_HOST
+  psql -U $DB_ADMINUSER -h $DB_HOST -c "DROP DATABASE IF EXISTS airflow;"
+  psql -U $DB_ADMINUSER -h $DB_HOST -c "GRANT airflow TO $DB_ADMINUSER;"
+  psql -U $DB_ADMINUSER -h $DB_HOST -c "CREATE DATABASE airflow OWNER airflow;"
 
+  shred -u $PGPASSFILE
+  unset PGPASSFILE
 }
 
 function configure_sensor_nodes(){
@@ -81,6 +87,11 @@ function configure_sensor_nodes(){
 _RBEOF2_
 }
 
+# secret fields wait in tmpfs until 'rb_openbao init' imports them
+function seed(){
+  ( umask 077; mkdir -p /run/rb_openbao/seed && cat > /run/rb_openbao/seed/$1.json )
+}
+
 function configure_dataBags(){
 
   # Chef server configuration file
@@ -91,7 +102,14 @@ function configure_dataBags(){
 
   # Data bag encrypted key
   [ "x$DATABAGKEY" == "x" ] && DATABAGKEY="`< /dev/urandom tr -dc A-Za-z0-9 | head -c128 | sed 's/ //g'`"
-  echo $DATABAGKEY > /etc/chef/encrypted_data_bag_secret
+  # create the webui group now: without it the webui's first db:seed fails (keys are root:webui 0640)
+  getent group webui >/dev/null || groupadd -r webui
+  install -d -m 0711 /run/rb-secrets && install -d -m 0750 -g webui /run/rb-secrets/chef-databag
+  ( umask 027; echo "$DATABAGKEY" > /run/rb-secrets/chef-databag/encrypted_data_bag_secret )
+  chgrp webui /run/rb-secrets/chef-databag/encrypted_data_bag_secret
+  ln -sfn /run/rb-secrets/chef-databag/encrypted_data_bag_secret /etc/chef/encrypted_data_bag_secret
+  ( umask 077; mkdir -p /run/rb_openbao/seed
+    ruby -rjson -e 'print({ "key" => File.read(ARGV[0]) }.to_json)' /run/rb-secrets/chef-databag/encrypted_data_bag_secret > /run/rb_openbao/seed/cert_data_bag_secret.json )
 
   # Obtaining chef database current configuration
   OPSCODE_DBHOST="`grep {db_host $ERCHEFCFG | sed 's/[^"]*"//' | sed 's/"},[ ]*$//'`"
@@ -166,8 +184,6 @@ _RBEOF_
   cat > /var/chef/data/data_bag/rBglobal/malware-bucket.json <<-_RBEOF_
 {
   "id": "malware-bucket", 
-  "s3_malware_access_key_id": "$S3_MALWARE_KEY",
-  "s3_malware_secret_key_id": "$S3_MALWARE_SECRET",
   "s3_malware_bucket": "$S3_MALWARE_BUCKET",
   "s3_malware_host": "$S3_MALWARE_HOST"
 }
@@ -187,11 +203,20 @@ _RBEOF_
 }
 _RBEOF_
 
+  # on-prem S3 keys are already in OpenBao (cookbook-seaweedfs); external S3 keys stay here
+  if [ -f /etc/redborder/s3_init_conf.yml ]; then
+    sed -i '/"s3_access_key_id"\|"s3_secret_key_id"/d' /var/chef/data/data_bag/passwords/s3.json
+  fi
+
   cat > /var/chef/data/data_bag_encrypted/passwords/vrrp.json <<-_RBEOF_
 {
   "id": "vrrp",
   "username": "vrrp",
-  "start_id": "$(( ( RANDOM % 191 ) + 10 ))",
+  "start_id": "$(( ( RANDOM % 191 ) + 10 ))"
+}
+_RBEOF_
+  seed vrrp <<-_RBEOF_
+{
   "pass": "$VRRPPASS"
 }
 _RBEOF_
@@ -203,7 +228,11 @@ _RBEOF_
   "username": "druid",
   "database": "druid",
   "hostname": "$OPSCODE_DBHOST",
-  "port": "$OPSCODE_DBPORT",
+  "port": "$OPSCODE_DBPORT"
+}
+_RBEOF_
+  seed db_druid <<-_RBEOF_
+{
   "pass": "$DRUIDDBPASS"
 }
 _RBEOF_
@@ -215,29 +244,35 @@ _RBEOF_
   "username": "redborder",
   "database": "redborder",
   "hostname": "$OPSCODE_DBHOST",
-  "port": "$OPSCODE_DBPORT",
+  "port": "$OPSCODE_DBPORT"
+}
+_RBEOF_
+  seed db_redborder <<-_RBEOF_
+{
   "pass": "$REDBORDERDBPASS"
 }
 _RBEOF_
 
   # DB radius passwords
-  cat > /var/chef/data/data_bag_encrypted/passwords/db_radius.json <<- _RBEOF2_
+  cat > /var/chef/data/data_bag_encrypted/passwords/db_radius.json <<-_RBEOF2_
 {
   "id": "db_radius",
   "username": "radius",
   "database": "radius",
   "hostname": "$OPSCODE_DBHOST",
-  "port": "$OPSCODE_DBPORT",
+  "port": "$OPSCODE_DBPORT"
+}
+_RBEOF2_
+  seed db_radius <<-_RBEOF2_
+{
   "pass": "$RADIUSPASS"
 }
 _RBEOF2_
 
-  # Vault passwords
-  cat > /var/chef/data/data_bag_encrypted/passwords/vault.json <<-_RBEOF_
+  # Vault hash key
+  seed vault <<-_RBEOF_
 {
-  "id": "vault",
-  "hash_key": "$HASH_KEY",
-  "hash_function": "$HASH_FUNCTION"
+  "hash_key": "$HASH_KEY"
 }
 _RBEOF_
 
@@ -274,29 +309,19 @@ _RBEOF_
 
   #webui secret token
   WEBISECRET="`< /dev/urandom tr -dc A-Za-z0-9 | head -c128 | sed 's/ //g'`"
-  cat > /var/chef/data/data_bag_encrypted/passwords/webui_secret.json <<-_RBEOF_
+  seed webui_secret <<-_RBEOF_
 {
-  "id": "webui_secret",
   "secret": "$WEBISECRET"
 }
 _RBEOF_
 
-  #redis password token
-  REDIS_SECRET="`< /dev/urandom tr -dc A-Za-z0-9 | head -c128 | sed 's/ //g'`"
-  cat > /var/chef/data/data_bag_encrypted/passwords/redis.json <<-_RBEOF_
-{
-  "id": "redis",
-  "pass": "$REDIS_SECRET"
-}
-_RBEOF_
 
   #hub tokens: unique per installation. The auth token is shared by the hubs of the
-  #cluster and only readable by managers (passwords bag). The registration token is
-  #used by satellites to enrol their key, so proxies must be able to read it (rBglobal bag)
+  #cluster (in OpenBao secret/hub). The registration token is used by satellites to
+  #enrol their key, so proxies must be able to read it (rBglobal bag).
   HUB_AUTH_TOKEN="`< /dev/urandom tr -dc A-Za-z0-9 | head -c64 | sed 's/ //g'`"
-  cat > /var/chef/data/data_bag_encrypted/passwords/hub.json <<-_RBEOF_
+  seed hub <<-_RBEOF_
 {
-  "id": "hub",
   "auth_token": "$HUB_AUTH_TOKEN"
 }
 _RBEOF_
@@ -311,6 +336,7 @@ _RBEOF_
 
   #drill password token
   DRILL_SECRET="`< /dev/urandom tr -dc A-Za-z0-9 | head -c128 | sed 's/ //g'`"
+  # not a secret: it only guards a truststore of public certificates
   cat > /var/chef/data/data_bag_encrypted/passwords/drill.json <<-_RBEOF_
 {
   "id": "drill",
@@ -327,7 +353,11 @@ _RBEOF_
   "user": "$AIRFLOW_USER",
   "database": "airflow",
   "hostname": "$OPSCODE_DBHOST",
-  "port": "$OPSCODE_DBPORT",
+  "port": "$OPSCODE_DBPORT"
+}
+_RBEOF_
+  seed db_airflow <<-_RBEOF_
+{
   "pass": "$AIRFLOW_SECRET"
 }
 _RBEOF_
@@ -413,6 +443,14 @@ _RBEOF_
 }
 _RBEOF_
 
+  # existing installs have no such item until rb_openbao migrate
+  cat > /var/chef/data/data_bag/rBglobal/openbao.json <<-_RBEOF_
+{
+  "id": "openbao",
+  "secrets": true
+}
+_RBEOF_
+
 
 LICMODE=$(head -n 1 /etc/licmode 2>/dev/null)
   if [ "x$LICMODE" != "xglobal" -a "x$LICMODE" != "xorganization" ]; then
@@ -427,19 +465,6 @@ LICMODE=$(head -n 1 /etc/licmode 2>/dev/null)
   "mode": "$LICMODE"
 }
 _RBEOF2_
-
-  ## Initial certificate for certs data bag
-  env CDOMAIN=$cdomain rb_create_nginx_certs > /var/chef/data/data_bag/certs/nginx.json
-
-  ## Create root pem from the chef server admin.pem
-  mkdir -p /var/chef/data/data_bag_encrypted/certs
-  cat > /var/chef/data/data_bag_encrypted/certs/root.json <<-_RBEOF_
-{
-  "id": "root",
-  "certname": "root",
-  "private_rsa": "`cat /etc/chef/admin.pem | tr '\n' '|' | sed 's/|/\\\\n/g'`"
-}
-_RBEOF_
 }
 
 function create_buckets(){
@@ -475,9 +500,15 @@ function configure_leader(){
   # Upload chef data (ROLES, DATA BAGS, ENVIRONMENTS ...)
   e_title "Uploading chef data (ROLES, DATA BAGS, ENVIRONMENTS ...)"
   $RBBIN/rb_upload_chef_data.sh -y
+  printf '{"s3_malware_access_key_id":"%s","s3_malware_secret_key_id":"%s"}' "$S3_MALWARE_KEY" "$S3_MALWARE_SECRET" \
+    | $RBBIN/rb_malware_vault.sh create >/dev/null || e_title "WARNING: could not create the malware vault (IPS malware upload)"
 
   # Delete encrypted data BAGS
   rm -rf /var/chef/data/data_bag_encrypted/*
+  # uploaded now: off the disk (shred is best effort on XFS)
+  for f in /var/chef/data/data_bag/certs/*.json /var/chef/data/data_bag/passwords/s3.json /var/chef/data/data_bag/rBglobal/malware-bucket.json; do
+    [ -f "$f" ] && shred -u "$f"
+  done
 
   # Configure data bags permissions
   $RBBIN/rb_configure_chef_data_bag_acls.sh
@@ -490,12 +521,16 @@ function configure_leader(){
   $RBBIN/rb_upload_cookbooks.sh
 
   e_title "Registering chef-client ..."
+  install -d -m 0711 /run/rb-secrets && install -d -m 0750 -g webui /run/rb-secrets/chef-client
+  # chef-client refuses to write its key through a symlink (O_NOFOLLOW): use the /run path
+  sed -i 's|^client_key .*|client_key       "/run/rb-secrets/chef-client/client.pem"|' /etc/chef/client.rb
+  ln -sfn /run/rb-secrets/chef-client/client.pem /etc/chef/client.pem
   chef-client
   # Adding chef role to node
   knife node -c /root/.chef/knife.rb run_list add $CLIENTNAME "role[manager]"
   knife node -c /root/.chef/knife.rb run_list add $CLIENTNAME "role[$CLIENTNAME]"
-  # Set client.pem as readable
-  chmod a+r /etc/chef/client.pem
+  # readable for the webui (Chef API)
+  chgrp webui /run/rb-secrets/chef-client/client.pem && chmod 0640 /run/rb-secrets/chef-client/client.pem
 
   # MANAGER MODES
   e_title "Configuring manager mode"
@@ -524,6 +559,14 @@ function configure_leader(){
 
   e_title "redborder install run (1/2) $(date)" | tee -a /root/.install-chef-client.log
   chef-client | tee -a /root/.install-chef-client.log
+
+  # logged output: the unseal key stays in /run until 'rb_openbao show-key'
+  e_title "Initialising OpenBao"
+  /usr/bin/rb_openbao init 2>&1 | tee -a /root/.install-chef-client.log
+  if [ ${PIPESTATUS[0]} -ne 0 ]; then
+    e_title "ERROR: OpenBao initialisation failed, aborting install (see /root/.install-chef-client.log)"
+    exit 1
+  fi
 
   # Replace chef-server SV init scripts by systemd scripts
   cinc_server_ctl graceful-kill &>/dev/null
@@ -583,17 +626,19 @@ yum install -y redborder-cinc-server
 # Read S3 & Postgresql configuration
 rb_init_chef
 
-# Set cinc-server.rb configuration file (S3)
+# secrets only in private-cinc-secrets.json, not in cinc-server.rb or chef-server-running.json
 mkdir -p /etc/cinc-project
-[ -f /etc/redborder/chef-server-s3.rb ] && cat /etc/redborder/chef-server-s3.rb >> /etc/cinc-project/cinc-server.rb #&& rm -f /etc/redborder/chef-server-s3.rb
+echo "insecure_addon_compat false" >> /etc/cinc-project/cinc-server.rb
 
-# Set chef-server.rb configuration file (postgresql) and obtain database credentials
-if [ -f /etc/redborder/chef-server-postgresql.rb ]; then
-  cat /etc/redborder/chef-server-postgresql.rb >> /etc/cinc-project/cinc-server.rb
-  DB_ADMINUSER=$(cat /etc/redborder/chef-server-postgresql.rb | grep "db_superuser.]" | awk {'print $3'} | tr -d "\"")
-  DB_ADMINPASS=$(cat /etc/redborder/chef-server-postgresql.rb | grep "db_superuser_password.]" | awk {'print $3'}| tr -d "\"")
-  DB_HOST=$(cat /etc/redborder/chef-server-postgresql.rb | grep "vip.]" | awk {'print $3'}| tr -d "\"")
-  #rm -f /etc/redborder/chef-server-postgresql.rb
+# Set cinc-server.rb configuration file (S3)
+[ -f /run/redborder/chef-server-s3.rb ] && grep -vE "access_key_id|secret_access_key" /run/redborder/chef-server-s3.rb >> /etc/cinc-project/cinc-server.rb
+
+# Set cinc-server.rb configuration file (postgresql) and obtain database credentials
+if [ -f /run/redborder/chef-server-postgresql.rb ]; then
+  grep -v "db_superuser_password" /run/redborder/chef-server-postgresql.rb >> /etc/cinc-project/cinc-server.rb
+  DB_ADMINUSER=$(cat /run/redborder/chef-server-postgresql.rb | grep "db_superuser.]" | awk {'print $3'} | tr -d "\"")
+  DB_ADMINPASS=$(cat /run/redborder/chef-server-postgresql.rb | grep "db_superuser_password.]" | awk {'print $3'}| tr -d "\"")
+  DB_HOST=$(cat /run/redborder/chef-server-postgresql.rb | grep "vip.]" | awk {'print $3'}| tr -d "\"")
 else
   DB_ADMINUSER="opscode-pgsql"
   DB_ADMINPASS="" #TODO
@@ -606,7 +651,24 @@ echo "nginx['non_ssl_port'] = 4480" >> /etc/cinc-project/cinc-server.rb
 
 # Chef server initial configuration
 e_title "Configuring Cinc-Server"
+# cinc-server-ctl runs its own Chef: no diffs in its log, no backups on disk
+for l in 'diff_disabled true' 'file_backup_path "/run/chef-backup"'; do
+  grep -qxF "$l" /opt/cinc-project/embedded/cookbooks/solo.rb || echo "$l" >> /opt/cinc-project/embedded/cookbooks/solo.rb
+done
+# secrets before the first reconfigure, via stdin (its prompt reads the value twice), not argv or env
+[ -s /etc/cinc-project/private-cinc-secrets.json ] || install -m 0600 /dev/null /etc/cinc-project/private-cinc-secrets.json
+if [ -f /run/redborder/chef-server-postgresql.rb ]; then
+  printf '%s\n%s\n' "$DB_ADMINPASS" "$DB_ADMINPASS" | cinc_server_ctl set-db-superuser-password --yes
+fi
+if [ -f /run/redborder/chef-server-s3.rb ]; then
+  for k in access_key_id secret_access_key; do
+    v=$(sed -n "s/^bookshelf\['$k'\] = \"\(.*\)\"$/\1/p" /run/redborder/chef-server-s3.rb)
+    printf '%s\n%s\n' "$v" "$v" | cinc_server_ctl set-secret bookshelf $k
+  done
+  unset v
+fi
 cinc_server_ctl reconfigure | tee -a /root/.install-cinc-server.log
+shred -u /run/redborder/chef-server-s3.rb /run/redborder/chef-server-postgresql.rb 2>/dev/null
 
 # TODO: check if this is the way or file acls
 [ -f /etc/cinc-project/private-cinc-secrets.json ] && chown cinc. /etc/cinc-project/private-cinc-secrets.json
@@ -619,8 +681,11 @@ sleep 30
 # $ chef-server-ctl user-create USER_NAME FIRST_NAME LAST_NAME EMAIL 'PASSWORD' --filename FILE_NAME
 cinc_server_ctl user-create $CHEFUSER $CHEFUSER $CHEFUSER $CHEFUSER@$cdomain \'$CHEFPASS\' --filename /etc/cinc-project/$CHEFUSER.pem
 # Chef organization creation
-# $ chef-server-ctl org-create short_name 'full_organization_name' --association_user user_name --filename ORGANIZATION-validator.pem
+# $ cinc-server-ctl org-create short_name 'full_organization_name' --association_user user_name --filename ORGANIZATION-validator.pem
 cinc_server_ctl org-create $CHEFORG \'$CHEFORG\' --association_user $CHEFUSER --filename /etc/cinc-project/$CHEFORG-validator.pem
+
+# the next Chef run shreds this copy once OpenBao has it
+ruby -rjson -e 'print({ "secrets_json" => File.read(ARGV[0]) }.to_json)' /etc/cinc-project/private-cinc-secrets.json | seed chef_server
 
 # Copy and create certs
 [ ! -f /etc/chef/$CHEFUSER.pem ] && cp /etc/cinc-project/$CHEFUSER.pem /etc/chef
@@ -635,6 +700,9 @@ mkdir -p /root/.chef
 
 # Customize client.rb
 sed -i "s/\HOSTNAME/$CLIENTNAME/g" /etc/chef/client.rb
+# Chef: no diffs in logs, backups only in memory
+grep -q '^diff_disabled' /etc/chef/client.rb || echo 'diff_disabled true' >> /etc/chef/client.rb
+grep -q '^file_backup_path' /etc/chef/client.rb || echo 'file_backup_path "/run/chef-backup"' >> /etc/chef/client.rb
 sed -i "s|^chef_server_url .*|chef_server_url  \"https://erchef.service.$cdomain:4443/organizations/$CHEFORG\"|" /etc/chef/client.rb
 
 # Customize knife.rb

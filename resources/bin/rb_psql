@@ -49,13 +49,15 @@ if [ "x$USER" == "xdruid" -o "x$USER" == "xredborder" -o "x$USER" == "xopscode_c
     fi
 
     [ "x$PGPORT" == "x" ] && PGPORT=5432
+    # input from a pipe (e.g. chef-client): fail instead of asking for a password on the terminal
+    [ -t 0 ] || NOPROMPT=-w
     [ "x$PGHOSTNAME" == "x" ] && PGHOSTNAME="master.postgresql.service"
 
     if [ "x$PGPASSWORD" != "x" ]; then
-        PGPASSWORD="$PGPASSWORD" /bin/psql -U ${USER} -h $PGHOSTNAME -p ${PGPORT} -v ON_ERROR_STOP=on
+        PGPASSWORD="$PGPASSWORD" /bin/psql $NOPROMPT -U ${USER} -h $PGHOSTNAME -p ${PGPORT} -v ON_ERROR_STOP=on
         RET=$?
     else
-        /bin/psql -U ${USER} -h $PGHOSTNAME -p ${PGPORT} -v ON_ERROR_STOP=on
+        /bin/psql $NOPROMPT -U ${USER} -h $PGHOSTNAME -p ${PGPORT} -v ON_ERROR_STOP=on
         RET=$?
     fi
 
