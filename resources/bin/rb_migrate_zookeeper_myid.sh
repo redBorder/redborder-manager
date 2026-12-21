@@ -6,8 +6,10 @@
 # Run on upgrade by the redborder-manager rpm on every manager. It can be run again at any time:
 # an existing reservation is never overwritten.
 #
-# Nothing to do without a myid (zookeeper not configured yet) or with a standalone zookeeper
-# (a single host keeps id 1 and reserves nothing). If myid_<id> already belongs to another
+# The data bag is created on every manager upgrade, so it exists when a 1-node cluster grows
+# (new clusters get it from rb_configure_leader.sh). Nothing to reserve without a myid
+# (zookeeper not configured yet) or with a standalone zookeeper (a single host keeps id 1 and
+# reserves nothing). If myid_<id> already belongs to another
 # manager (two managers with the same id, left by the old ids), it is left as it is and
 # chef-client gives this manager a free id.
 
@@ -20,6 +22,16 @@ ZK_LIST="${ZK_LIST:-/etc/zookeeper.list}"
 BAG="zookeeper_myids"
 
 [ -f "$KNIFE_CONF" ] || exit 0
+
+if ! knife data bag show $BAG -c $KNIFE_CONF &>/dev/null; then
+  if knife data bag create $BAG -c $KNIFE_CONF &>/dev/null; then
+    echo "$BAG data bag created"
+  else
+    echo "Error creating the $BAG data bag"
+    exit 1
+  fi
+fi
+
 [ -f "$MYID_FILE" ] || exit 0
 [ "$(grep -c . "$ZK_LIST" 2>/dev/null)" -gt 1 ] || exit 0
 
@@ -45,7 +57,6 @@ fi
 TMPDIR=$(mktemp -d)
 trap 'rm -rf $TMPDIR' EXIT
 
-knife data bag create $BAG -c $KNIFE_CONF &>/dev/null # it may exist already
 cat > $TMPDIR/myid_$ID.json <<_RBEOF_
 {
   "id": "myid_$ID",
