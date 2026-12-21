@@ -133,7 +133,6 @@ function configure_dataBags(){
   mkdir -p /var/chef/data/data_bag/rBglobal/
   mkdir -p /var/chef/data/data_bag/certs/
   mkdir -p /var/chef/data/data_bag/backend/
-  mkdir -p /var/chef/data/data_bag/zookeeper_myids/ # zookeeper myid reservations, filled by cookbook-zookeeper
 
   ## DB opscode (chef) passwords
   cat > /var/chef/data/data_bag_encrypted/passwords/db_opscode_chef.json <<-_RBEOF_

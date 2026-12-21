@@ -81,7 +81,7 @@ echo "kernel.printk = 1 4 1 7" > /usr/lib/sysctl.d/99-redborder-printk.conf
 if [ "$1" = 2 ] && systemctl is-active --quiet opscode-erchef; then
     su - -s /bin/bash -c '/usr/lib/redborder/bin/rb_create_hub_secrets.sh' || true
 fi
-# Keep the zookeeper myid of this manager on upgrades: reserve it in the zookeeper_myids data bag.
+# Keep the zookeeper myid of this manager on upgrades: reserve it in the backend data bag.
 if [ "$1" = 2 ]; then
     su - -s /bin/bash -c '/usr/lib/redborder/bin/rb_migrate_zookeeper_myid.sh' || true
 fi
