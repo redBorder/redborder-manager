@@ -21,6 +21,8 @@ MYID_FILE="${MYID_FILE:-/tmp/zookeeper/myid}"
 ZK_LIST="${ZK_LIST:-/etc/zookeeper.list}"
 BAG="zookeeper_myids"
 
+# Only installed with redborder-manager, so this is a manager. Without knife.rb it is not
+# configured yet (rb_configure_leader.sh / rb_configure_custom.sh): nothing to do.
 [ -f "$KNIFE_CONF" ] || exit 0
 
 if ! knife data bag show $BAG -c $KNIFE_CONF &>/dev/null; then
