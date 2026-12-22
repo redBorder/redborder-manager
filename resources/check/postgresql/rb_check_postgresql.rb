@@ -26,6 +26,10 @@ has_errors = false
 service = "postgresql"
 nodes = get_nodes_with_service(service)
 
+# radius database only exists when radiusd is enabled
+databases = %w[druid opscode_chef redborder]
+databases << "radius" unless get_nodes_with_service("radiusd").empty?
+
 title_ok("Postgresql",colorless, quiet)
 
 nodes.each do |node|
@@ -39,7 +43,7 @@ nodes.each do |node|
 
   if status == 0
     subtitle("Databases", colorless, quiet)
-    %w[druid opscode_chef radius redborder].each do |database|
+    databases.each do |database|
       return_value = check_postgres_database(node,database)
       has_errors = true if return_value != 0
       print_command_output("Database #{database} in node #{node}", return_value, colorless, quiet)

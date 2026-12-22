@@ -5,7 +5,9 @@ def logit(text)
 end
 
 def get_stty_columns
-  `tput cols`.to_i
+  # tput fails without $TERM (cron, ssh without tty)
+  columns = ENV['TERM'] ? `tput cols 2>/dev/null`.to_i : 0
+  columns > 0 ? columns : 120
 end
 
 def title_ok(text, colorless, quiet)
@@ -37,9 +39,7 @@ end
 def print_ok(text="", colorless, quiet)
   unless quiet
     columns =  get_stty_columns
-    spec_char = text.count('%')/2
-    printf(text)
-    printf("%*c", columns - 8 - text.size + spec_char, ' ')
+    printf("%s%*c", text, [columns - 8 - text.size, 1].max, ' ')
     if colorless
       printf("[  OK  ]\n")
     else
@@ -51,9 +51,7 @@ end
 def print_error(text="", colorless, quiet)
   unless quiet
     columns =  get_stty_columns
-    spec_char = text.count('%')/2
-    printf(text)
-    printf("%*c", columns - 8 - text.size + spec_char, ' ')
+    printf("%s%*c", text, [columns - 8 - text.size, 1].max, ' ')
     if colorless
       printf("[FAILED]\n")
     else
@@ -80,6 +78,12 @@ def get_node(node_name)
   node = Chef::Node.load(node_name)
 end
 
+# Services enabled in the node (redborder.services lists disabled ones too, as false)
+def get_enabled_services(node_name)
+  services = get_node(node_name).attributes['redborder']['services'] || {}
+  services.select { |_service, enabled| enabled == true }.keys
+end
+
 def get_nodes_with_service(service=nil)
   members = get_cluster_members
   nodes = []
@@ -88,9 +92,7 @@ def get_nodes_with_service(service=nil)
     nodes = members
   else
     members.each do |node|
-      node_info = get_node(node)
-      node_services = node_info.attributes['redborder']['services']
-      nodes.push(node) if node_services.include? service
+      nodes.push(node) if get_enabled_services(node).include? service
     end
   end
   nodes

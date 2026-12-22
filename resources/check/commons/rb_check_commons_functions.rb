@@ -1,6 +1,8 @@
 require 'json'
 require_relative '/usr/lib/redborder/lib/check/check_functions.rb'
 
+LICENSES_DIR = "/etc/redborder-license/licenses"
+
 def check_license(colorless, quiet=false)
   has_errors = false
   nodes = get_nodes_with_service
@@ -10,9 +12,9 @@ def check_license(colorless, quiet=false)
 
   nodes.each do |node|
     subtitle("Node #{node}", colorless, quiet)
-    licenses = execute_command_on_node(node, "ls /etc/licenses/").split("\n")
+    licenses = execute_command_on_node(node, "ls #{LICENSES_DIR}").split("\n")
     licenses.each do | license |
-      command = "cat /etc/licenses/#{license}"
+      command = "cat #{LICENSES_DIR}/#{license}"
       license_values = JSON.parse(execute_command_on_node(node, command))
       expire_at = license_values["info"]["expire_at"]
       license_uuid = license_values["info"]["uuid"]
@@ -56,25 +58,18 @@ def check_install(colorless, quiet=false)
   nodes = get_nodes_with_service
 
   title_ok("Installation log files",colorless, quiet)
-  # /var/www/rb-rails/log/install-redborder-db.log
-  # /root/.install-chef-client.log
-  # /root/.install-chef-server.log
   nodes.each do |node|
     subtitle(node, colorless, quiet)
-    %w[ /root/.install-chef-client.log /root/.install-chef-server.log /var/www/rb-rails/log/install-redborder-db.log
-        /root/.install-redborder-boot.log
-        .install-ks-post.log .install-redborder-cloud.log .restore-manager.log].each do |log_file|
+    %w[ /root/.install-rb-init-conf.log /root/.install-cinc-server.log /root/.install-chef-client.log
+        /var/www/rb-rails/log/install-redborder-db.log ].each do |log_file|
       execute_command_on_node(node,"test -f #{log_file}")
 
       if $?.success?
         file_name = log_file.partition("/").last
-        command = "grep -i 'error\|fail\|denied' #{log_file}"
-        command += " | grep -v \"To check your SSL configuration, or troubleshoot errors, you can use the\""
-        command += " | grep -v \"INFO: HTTP Request Returned 404 Object Not Found: error\""
-        command += " | grep -v task.drop.deserialization.errors"
-        command += " | grep -v \"Will not attempt to authenticate using SASL\""
-        command += " | grep -v \"already exists\""
-        command += " | grep -v 'retry [123]/5'|"
+        # Single quotes only: the command is wrapped in double quotes by execute_command_on_node
+        # Match real error markers only: a plain error/fail substring also hits chef config diffs and comments
+        command = "grep -E '(ERROR|FATAL):|Permission denied|rake aborted' #{log_file}"
+        command += " | grep -v 'Failed to load data bag item'"
 
         errors = execute_command_on_node(node,command).split("\n")
 
@@ -86,13 +81,7 @@ def check_install(colorless, quiet=false)
           errors.each_with_index { |error, i| logit("  " + i.to_s + ". " + error) unless quiet }
         end
       end
-    exit 1 if has_errors
     end
-  end
-
-  title_ok("Installation time",colorless, quiet)
-  nodes.each do |node|
-    subtitle("TODO", colorless, quiet)
   end
 
   exit 1 if has_errors
@@ -105,10 +94,11 @@ def check_memory(colorless, quiet=false)
   title_ok("Memory",colorless, quiet)
 
   nodes.each do |node|
+    # Mem: total used free shared buff/cache available
     mem = execute_command_on_node(node,"free |grep Mem:").split()
     memtotal = mem[1].to_i
-    memfree = mem[5].to_i
-    percent = 100 * (memtotal - memfree) / memtotal
+    memavailable = mem[6].to_i
+    percent = 100 * (memtotal - memavailable) / memtotal
 
     if percent > 90
       print_error(node + " " + percent.to_s + "%",colorless, quiet)
@@ -137,11 +127,11 @@ def check_hd(colorless, quiet=false)
       max = pcent if pcent > max
       if pcent >= 90
         errors = 1
-        print_error("ERROR: Disk space problem at #{node} (#{pcent}%%) in #{source}", colorless, quiet)
+        print_error("ERROR: Disk space problem at #{node} (#{pcent}%) in #{source}", colorless, quiet)
         has_errors = true
       end
     end
-    print_ok(node + " (max #{max}%%)",colorless, quiet) if errors == 0
+    print_ok(node + " (max #{max}%)",colorless, quiet) if errors == 0
   end
   exit 1 if has_errors
 end
