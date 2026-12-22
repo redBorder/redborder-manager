@@ -18,9 +18,11 @@
 require 'getopt/std'
 require_relative '/usr/lib/redborder/lib/check/check_functions.rb'
 
-# Services whose systemd unit names differ from the redborder.services key
+# Services whose systemd unit names differ from the redborder.services key.
+# chef-server runs only in the chef-server primary, whatever the service says: the chef check
+# (rb_check_chef.rb) checks it
 SERVICE_UNITS = {
-  'chef-server' => %w[private_chef-runsvdir-start],
+  'chef-server' => [],
   'chrony'      => %w[chronyd],
   'firewall'    => %w[firewalld],
   'ftp'         => %w[vsftpd],

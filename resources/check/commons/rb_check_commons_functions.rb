@@ -94,10 +94,11 @@ def check_memory(colorless, quiet=false)
   title_ok("Memory",colorless, quiet)
 
   nodes.each do |node|
+    # Mem: total used free shared buff/cache available
     mem = execute_command_on_node(node,"free |grep Mem:").split()
     memtotal = mem[1].to_i
-    memfree = mem[5].to_i
-    percent = 100 * (memtotal - memfree) / memtotal
+    memavailable = mem[6].to_i
+    percent = 100 * (memtotal - memavailable) / memtotal
 
     if percent > 90
       print_error(node + " " + percent.to_s + "%",colorless, quiet)
