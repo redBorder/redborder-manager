@@ -17,20 +17,34 @@
 
 source /etc/profile
 source /usr/lib/redborder/lib/rb_manager_functions.sh
-source /etc/manager.conf
 
-# Check functions
-if [ -d /etc/rb_check.d ]; then
-  for n in $(ls /etc/rb_check.d/*.sh 2>/dev/null); do
-    source $n
-  done
-fi
+CHECKS_PATH="/usr/lib/redborder/lib/check"
+
+# Available checks: "<name>:<script>:<default>:<aliases>"
+#   <default> 1 -> run when no -s is given
+#   <aliases> extra names accepted by -s (comma separated)
+CHECKS=(
+  "license:commons/rb_check_licenses.rb:1:licenses"
+  "install:commons/rb_check_install.rb:0:"
+  "hd:commons/rb_check_hd.rb:1:harddisk,disk"
+  "memory:commons/rb_check_memory.rb:1:mem,m"
+  "killed:commons/rb_check_killed.rb:1:kill"
+  "io:commons/rb_check_io.rb:1:"
+  "services:commons/rb_check_services.rb:1:service"
+  "chef:chef/rb_check_chef.rb:1:erchef"
+  "consul:consul/rb_check_consul.rb:1:"
+  "zookeeper:zookeeper/rb_check_zookeeper.rb:1:z"
+  "kafka:kafka/rb_check_kafka.rb:1:queue,k"
+  "memcached:memcached/rb_check_memcached.rb:1:"
+  "postgresql:postgresql/rb_check_postgresql.rb:1:"
+  "druid:druid/rb_check_druid.rb:1:"
+  "nginx:nginx/rb_check_nginx.rb:1:"
+  "webui:webui/rb_check_webui.rb:1:rb_webui,rb-webui"
+  "monitor:monitor/rb_check_monitor.rb:1:rb_monitor,rb-monitor"
+  "netflow:netflow/rb_check_netflow.rb:1:nprobe,redborder-netflow2kafka"
+)
 
 EXITRET=0
-RES_COL=120
-MOVE_TO_COL="echo -en \\033[${RES_COL}G"
-SCRIPTS_PATH="/etc/rb_check.d"
-
 rmfile=0
 output_file=""
 colors=1
@@ -43,10 +57,10 @@ s=""
 
 # Auxiliar functions to check if exists another rb_check process launched
 LOCKFILE="/tmp/rb_check.lock"
-function f_trap_exit() {   
-    rm -f $LOCKFILE 
-    [ $rmfile -eq 1 -a "x$output_file" != "x" ] && rm -f $output_file
-    exit $EXITRET
+function f_trap_exit() {
+  rm -f $LOCKFILE
+  [ $rmfile -eq 1 -a "x$output_file" != "x" ] && rm -f $output_file
+  exit $EXITRET
 }
 
 function check_rb_check_process() {
@@ -63,180 +77,55 @@ function check_rb_check_process() {
   return 0
 }
 
+function list_checks() {
+  local entry name default aliases
+  for entry in "${CHECKS[@]}"; do
+    IFS=: read -r name _ default aliases <<< "$entry"
+    printf "      %-12s %s%s\n" "$name" \
+      "$([ "$default" == "0" ] && echo "(only with -s) ")" \
+      "$([ "x$aliases" != "x" ] && echo "aliases: ${aliases//,/, }")"
+  done
+}
+
 # Help function
 function usage(){
-  echo "$0 [-s <service_name>][-h][-o <output_file>][-u <s3path>][-k <X>[-c][-q][-e]"
-  echo "  * -s <service_name> : show only information about this service name"
+  echo "$0 [-s <check_name>][-h][-o <output_file>][-u <s3path>][-k <X>][-c][-q][-e][-w]"
+  echo "  * -s <check_name>   : run only this check"
   echo "  * -o <output_file>  : stdout to this file instead of stdout"
   echo "  * -u <s3path>       : upload output to this s3 path"
   echo "  * -k <X>            : keep last X files into s3"
-  echo "  * -c                : do not use colors" 
-  echo "  * -e                : show extende cluster information"
+  echo "  * -c                : do not use colors"
+  echo "  * -e                : show extended cluster information"
   echo "  * -w                : wait until other instance finish if it exists"
   echo "  * -q                : be quiet"
+  echo "  Checks:"
+  list_checks
   exit 0
 }
 
-# Auxiliar functions
-function set_color() {
-  if [ "x$BOOTUP" != "xnone" -a $colors -eq 1 ]; then
-    green="echo -en \\033[1;32m"
-    red="echo -en \\033[1;31m"
-    yellow="echo -en \\033[1;33m"
-    orange="echo -en \\033[0;33m"
-    blue="echo -en \\033[1;34m"
-    black="echo -en \\033[1;30m"
-    white="echo -en \\033[255m"
-    cyan="echo -en \\033[0;36m"
-    purple="echo -en \\033[0;35m"
-    browm="echo -en \\033[0;33m"
-    gray="echo -en \\033[0;37m"
-    norm="echo -en \\033[1;0m"
-    eval \$$1
+# Returns 0 if the check entry must run for the requested -s value
+function check_selected() {
+  local name="$1" default="$2" aliases="$3"
+  if [ "x$s" == "x" ]; then
+    [ "$default" == "1" ]
+    return
   fi
+  [ "$s" == "$name" ] && return 0
+  [[ ",$aliases," == *",$s,"* ]]
 }
 
-function e_ok() {
-  if [ $colors -eq 0 ]; then
-    echo -n "      "
-  else
-    $MOVE_TO_COL
+function run_check() {
+  local script="$CHECKS_PATH/$1"
+  local args=""
+  [ $colors -eq 0 ] && args="-c"
+
+  if [ ! -x "$script" ]; then
+    echo "ERROR: $script not found"
+    EXITRET=1
+    return
   fi
-  echo -n "["
-  set_color green
-  echo -n $"  OK  "
-  set_color norm
-  echo -n "]"
-  echo -ne "\r"
-  echo
-  return 0
-}
-
-function e_fail() {
-  EXITRET=1
-  if [ $colors -eq 0 ]; then
-    echo -n "      "
-  else
-    $MOVE_TO_COL
-  fi
-  echo -n "["
-  set_color red
-  echo -n $"FAILED"
-  set_color norm
-  echo -n "]"
-  echo -ne "\r"
-  echo
-  return 1
-}
-
-function print_result_output(){
-  local ret=1
-  if [ "x$*" == "x" ]; then
-    e_fail
-  else
-    ret=0
-    e_ok
-  fi
-  return $ret
-}
-
-function print_result_output_opposite(){
-  local ret=1
-  if [ "x$*" == "x" ]; then
-    ret=0
-    e_ok
-  else
-    e_fail
-  fi
-  return $ret
-}
-
-function print_result(){
-  if [ "x$1" == "x0" ]; then
-    e_ok
-  else
-    e_fail
-    shift
-    [ "x$*" != "x" ] && plog $*
-  fi
-}
-
-function print_result_opposite(){
-  if [ "x$1" == "x0" ]; then
-    e_fail
-    shift
-    [ "x$*" != "x" ] && plog $*
-  else
-    e_ok
-  fi
-}
-
-function plog() {
-  logger -t rb_check "$*"
-}
-
-function service_up(){
-  local service="$1"
-  [ ! -f /etc/$service.list ] && echo "Detecting where $service is running ..."
-  local node=$(rb_nodes_with_service.rb $service|tr '\n' ' ')
-  if [ "x$node" != "x" ]; then
-    echo -n "Service "
-    set_color blue
-    echo -n "$service "
-    set_color norm
-    echo    "running on"
-    for n in ${node}; do
-      printf "  - %-85s " $n
-      out=$(rb_manager_ssh.sh $n "service $service status &>/dev/null; echo \$?")
-      if [ "x$out" == "x0" ]; then
-        print_result 0
-      else
-        print_result 1 "ERROR: Service $service is not running on $n and it should"
-      fi
-    done
-    ret=0
-  else
-    printf "%-90s" "Service $service not enabled anywhere"
-    print_result 0
-    ret=1
-  fi
-  return $ret
-}
-
-function check_command() {
-  printf "Command: %-80s " "$*"
-  eval $* &>/dev/null
-  print_result $? "ERROR command: $*"
-}
-
-function check_command_opposite() {
-  printf "Command: %-80s " "$*"
-  eval $* &>/dev/null
-  print_result_opposite $? "ERROR command: $*"
-}
-
-function check_output_command() {
-  printf "Command: %-80s " "$*"
-  out=$(eval $*)
-  if [ "x$out" == "x" ]; then
-    print_result 1 "ERROR command: $*"
-  else
-    print_result 0
-  fi
-}
-
-function check_nginx(){
-  e_title "nginx"
-  service_up "nginx"
-
-  local node=$(rb_nodes_with_service.rb nginx|tr '\n' ' ')
-  if [ "x$node" != "x" ] ; then
-    for n in ${node}; do
-      echo "Checking functionality of nginx at $n"
-      check_command "rb_manager_ssh.sh $n \"curl http://erchef.$DOMAIN/nginx_stub_status\""
-      check_command "rb_manager_ssh.sh $n \"curl -k https://erchef.$DOMAIN/nginx_status\""
-    done
-  fi
+  # Ruby checks only print a status, so the shell must not stop on their failure
+  $script $args || EXITRET=1
 }
 
 ########
@@ -254,8 +143,22 @@ while getopts "s:ho:u:cqk:ew" name; do
     e) extended=1;;
     w) waitfinish=1;;
     h) usage;;
+    *) usage;;
   esac
 done
+
+if [ "x$s" != "x" ]; then
+  found=0
+  for entry in "${CHECKS[@]}"; do
+    IFS=: read -r name _ _ aliases <<< "$entry"
+    check_selected "$name" 1 "$aliases" && found=1
+  done
+  if [ $found -eq 0 ]; then
+    echo "ERROR: unknown check '$s'. Available checks:"
+    list_checks
+    exit 1
+  fi
+fi
 
 check_rb_check_process
 CHECK_PROCESS=$?
@@ -308,10 +211,7 @@ if [ "x$upload" != "x" -a "x$output_file" == "x" ]; then
 fi
 
 [ $quiet -eq 1 -a "x$output_file" == "x" ] && output_file="/dev/null"
-if [ $colors -eq 0 ]; then
-  CMDBEGIN="BOOTUP=none"
-  BOOTUP="none"
-fi
+[ $colors -eq 0 ] && export BOOTUP="none"
 
 if [ "x$output_file" != "x" ]; then
   rm -f $output_file
@@ -321,57 +221,19 @@ if [ "x$output_file" != "x" ]; then
   exec 2>&1
 fi
 
-#renice -n 19 $$ &>/dev/null
-
 e_title "          DATE: $(date)    "
 
-# Common tests
-[ "x$s" == "x" -o "x$s" == "xlicense" ] && check_license
-[ "x$s" == "xinstall" ] && check_install # install errors are not shown as default
-[ "x$s" == "x" -o "x$s" == "xhd" -o "x$s" == "xharddisk" -o "x$s" == "xdisk" ] && check_hd 
-[ "x$s" == "x" -o "x$s" == "xmem" -o "x$s" == "xmemory" -o "x$s" == "xm" ] && check_memory
-[ "x$s" == "x" -o "x$s" == "xkill" ] && check_kill
-[ "x$s" == "x" -o "x$s" == "xio" ] && check_io
-
-# Services tests
-
-[ -f ${SCRIPTS_PATH}/*zookeeper* ] && [ "x$s" == "x" -o "x$s" == "xzookeeper" -o "x$s" == "xz" ] && check_zookeeper
-[ -f ${SCRIPTS_PATH}/*nprobe* ] && [ "x$s" == "x" -o "x$s" == "xnprobe" -o "x$s" == "xnetflow" ] && check_nprobe
-[ -f ${SCRIPTS_PATH}/*kafka* ] && [ "x$s" == "x" -o "x$s" == "xkafka" -o "x$s" == "xqueue" -o "x$s" == "xk" ] && check_kafka
-[ -f ${SCRIPTS_PATH}/*kafka* ] && [ "x$s" == "x" -o "x$s" == "xkafka_topics" -o "x$s" == "xtopics" ] && check_kafka_topics
-[ -f ${SCRIPTS_PATH}/*memcached* ] && [ "x$s" == "x" -o "x$s" == "xmemcached" ] && check_memcached
-[ -f ${SCRIPTS_PATH}/*discover* ] && [ "x$s" == "x" -o "x$s" == "xrb-discover" -o "x$s" == "xrb_discover" ] && check_rb_discover
-[ -f ${SCRIPTS_PATH}/*monitor* ] && [ "x$s" == "x" -o "x$s" == "xrb-monitor" -o "x$s" == "xrb_monitor" -o "x$s" == "xmonitor" ] && check_rb_monitor
-[ -f ${SCRIPTS_PATH}/*nginx* ] && [ "x$s" == "x" -o "x$s" == "xnginx" ] && check_nginx
-[ -f ${SCRIPTS_PATH}/*postgresql* ] && [ "x$s" == "x" -o "x$s" == "xpostgresql" ] && check_postgresql
-[ -f ${SCRIPTS_PATH}/*chef* ] && [ "x$s" == "x" -o "x$s" == "xerchef" -o "x$s" == "xchef" ] && check_erchef
-[ -f ${SCRIPTS_PATH}/*riak* ] && [ "x$s" == "x" -o "x$s" == "xriak" -o "x$s" == "xs3" ] && check_riak
-[ -f ${SCRIPTS_PATH}/*riak* ] && [ "x$s" == "x" -o "x$s" == "xriak_segments" ] && check_riak_segments
-[ -f ${SCRIPTS_PATH}/*druid* ] && [ "x$s" == "x" -o "x$s" == "xdruid" -o "x$s" == "xcoordinator" -o "x$s" == "xdruid_coordinator" ] && check_druid_coordinator
-[ -f ${SCRIPTS_PATH}/*druid* ] && [ "x$s" == "x" -o "x$s" == "xdruid" -o "x$s" == "xoverlord" -o "x$s" == "xdruid_overlord" ] && check_druid_overlord
-[ -f ${SCRIPTS_PATH}/*druid* ] && [ "x$s" == "x" -o "x$s" == "xdruid" -o "x$s" == "xmiddleManager" -o "x$s" == "xdruid_middleManager" ] && check_druid_middleManager
-[ -f ${SCRIPTS_PATH}/*druid* ] && [ "x$s" == "x" -o "x$s" == "xdruid" -o "x$s" == "xrealtime" -o "x$s" == "xdruid_realtime" ] && check_druid_realtime
-[ -f ${SCRIPTS_PATH}/*druid* ] && [ "x$s" == "x" -o "x$s" == "xdruid" -o "x$s" == "xhistorical" -o "x$s" == "xdruid_historical" ] && check_druid_historical
-[ -f ${SCRIPTS_PATH}/*druid* ] && [ "x$s" == "x" -o "x$s" == "xdruid" -o "x$s" == "xbroker" -o "x$s" == "xdruid_broker" ] && check_druid_broker
-[ -f ${SCRIPTS_PATH}/*webui* ] && [ "x$s" == "x" -o "x$s" == "xrb_webui" -o "x$s" == "xwebui" -o "x$s" == "xrb-webui" ] && check_webui
-[ -f ${SCRIPTS_PATH}/*keepalived* ] && [ "x$s" == "x" -o "x$s" == "xkeepalived" ] && check_keepalived
-[ -f ${SCRIPTS_PATH}/*aerospike* ] && [ "x$s" == "x" -o "x$s" == "xaerospike" ] && check_aerospike
-[ -f ${SCRIPTS_PATH}/*drill* ] && [ "x$s" == "x" -o "x$s" == "xdrill" ] && check_drill
-[ -f ${SCRIPTS_PATH}/*cuckoo* ] && [ "x$s" == "x" -o "x$s" == "xcuckoo" ] && check_cuckoo
-[ -f ${SCRIPTS_PATH}/*dead* ] && [ "x$s" == "x" -o "x$s" == "xdead_tasks" ] && check_dead_tasks
+for entry in "${CHECKS[@]}"; do
+  IFS=: read -r name script default aliases <<< "$entry"
+  check_selected "$name" "$default" "$aliases" && run_check "$script"
+done
 
 if [ $extended -eq 1 ]; then
-  e_title "Extended INFO: rb_get_managers.rb"
-#  eval $CMDBEGIN /usr/lib/redborder/scripts/rb_get_managers.rb
-  eval $CMDBEGIN /usr/lib/redborder/scripts/red.rb node list
-
-  e_title "Extended INFO: rb_get_services.sh all"
-#  eval $CMDBEGIN /usr/lib/redborder/bin/rb_get_services.sh all
-  eval $CMDBEGIN /usr/lib/redborder/scripts/red.rb service
+  e_title "Extended INFO: serf members"
+  serf members
 
   e_title "Extended INFO: rb_get_topics.rb"
-  eval $CMDBEGIN /usr/lib/redborder/scripts/rb_get_topics.rb
-
+  /usr/lib/redborder/scripts/rb_get_topics.rb
 fi
 
 if [ "x$upload" != "x" ]; then

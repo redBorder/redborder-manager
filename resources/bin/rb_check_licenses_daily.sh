@@ -1,11 +1,13 @@
 #!/bin/bash
 source /etc/profile.d/rvm.sh
 
+LICENSES_DIR="/etc/redborder-license/licenses"
+
 if [ -d /var/www/rb-rails ]; then
-    if [ -d /etc/licenses ]; then
-        for license in $(ls /etc/licenses 2>/dev/null); do
-            expire_at=$(cat /etc/licenses/${license} | /bin/jq '.["info"]["expire_at"]' 2>/dev/null)
-            license_uuid=$(cat /etc/licenses/${license}| /bin/jq '.["info"]["uuid"]' 2>/dev/null | sed 's/"//g')
+    if [ -d ${LICENSES_DIR} ]; then
+        for license in $(ls ${LICENSES_DIR} 2>/dev/null); do
+            expire_at=$(cat ${LICENSES_DIR}/${license} | /bin/jq '.["info"]["expire_at"]' 2>/dev/null)
+            license_uuid=$(cat ${LICENSES_DIR}/${license}| /bin/jq '.["info"]["uuid"]' 2>/dev/null | sed 's/"//g')
             if [ "x${expire_at}" == "xnull" ]; then
                 # nothing to do
                 continue
