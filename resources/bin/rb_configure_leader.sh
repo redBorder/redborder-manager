@@ -538,9 +538,11 @@ function configure_leader(){
     e_title "Stopping default private-chef-server services"
     cinc_server_ctl stop &>/dev/null
     e_title "Starting systemd chef-server services"
-    for i in `ls /opt/cinc-project/service/ | sed 's/opscode-//g'`;do
+    for svc in `ls /opt/cinc-project/service/`;do
+      i=${svc#opscode-}
       systemctl enable opscode-$i &>/dev/null && systemctl start opscode-$i &>/dev/null
-      rm -rf /opt/cinc-project/service/$i &>/dev/null
+      # The link keeps its own name (opscode-erchef), not the one of the systemd unit
+      rm -f /opt/cinc-project/service/$svc &>/dev/null
     done
   fi
 
@@ -578,7 +580,7 @@ cdomain=$(head -n 1 /etc/redborder/cdomain | tr '\n' ' ' | awk '{print $1}')
 # CHEF SERVER Installation & Configuration #
 ############################################
 
-# Add erchef domain /etc/hosts (consul is not ready at this moment)
+# Add erchef domain /etc/hosts (chef-client manages these names later, see rb_update_hosts.sh)
 grep -q erchef.${cdomain} /etc/hosts
 [ $? -ne 0 ] && echo "$IPLEADER  erchef.service.${cdomain}" >> /etc/hosts
 set_external_service_names
@@ -628,6 +630,9 @@ cinc_server_ctl user-create $CHEFUSER $CHEFUSER $CHEFUSER $CHEFUSER@$cdomain \'$
 # Chef organization creation
 # $ chef-server-ctl org-create short_name 'full_organization_name' --association_user user_name --filename ORGANIZATION-validator.pem
 cinc_server_ctl org-create $CHEFORG \'$CHEFORG\' --association_user $CHEFUSER --filename /etc/cinc-project/$CHEFORG-validator.pem
+
+# This node is the chef-server primary: the only one that runs erchef (cookbook cinc-server)
+echo "$CLIENTNAME" > /etc/redborder/chef-server-primary
 
 # Copy and create certs
 [ ! -f /etc/chef/$CHEFUSER.pem ] && cp /etc/cinc-project/$CHEFUSER.pem /etc/chef

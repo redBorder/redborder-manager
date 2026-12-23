@@ -204,7 +204,11 @@ unless network.nil? # network will not be defined in cloud deployments
   system('systemctl restart network &> /dev/null')
 end
 
-# TODO: check network connectivity. Try to resolve repo.redborder.com
+# Check network connectivity. Try to resolve packages.redborder.com
+unless Config_utils.has_internet?
+  puts '[!] Error: Trying to resolv packages.redborder.com failed. Please check your network settings or contact your system administrator.'
+  exit 1
+end
 
 ####################
 # Set UTC timezone #
@@ -272,7 +276,7 @@ file_serf_tags.write(serf_tags.to_json)
 file_serf_tags.close
 
 # stop firewall till chef-client install and run the cookbook-rb-firewall
-# this allow serf/consul communication while leader is in "configuring" state
+# this allow serf communication while leader is in "configuring" state
 system("systemctl stop firewalld &>/dev/null")
 
 # TODO: maybe we should stop using rc.local and start using systemd for this

@@ -60,11 +60,13 @@ if !opt["s"].nil? or !opt["l"].nil?
     end
   end
 elsif !opt["n"].nil?
-  nodes = []
+  # Managers of each service, written by chef-client (cookbook rb-manager)
   service = opt["n"]
-  consul_response = JSON.parse(`curl http://localhost:8500/v1/catalog/service/#{service} 2>/dev/null`)
-  consul_response.each_with_index do |n,i|
-    nodes[i] = n["Node"]
+  begin
+    cluster_hosts = JSON.parse(File.read("/etc/redborder/cluster_hosts.json"))
+    nodes = (cluster_hosts["services"][service] || []).map { |n| n["node"] }.sort
+  rescue StandardError
+    nodes = []
   end
   puts nodes
 else
