@@ -400,6 +400,13 @@ _RBEOF_
 _RBEOF_
 
   mkdir -p /var/chef/data/data_bag/rBglobal
+  cat > /var/chef/data/data_bag/rBglobal/ipvirtual-external-redborder-syslog2kafka.json <<-_RBEOF_
+{
+  "id": "ipvirtual-external-redborder-syslog2kafka"
+}
+_RBEOF_
+
+  mkdir -p /var/chef/data/data_bag/rBglobal
   cat > /var/chef/data/data_bag/rBglobal/ipvirtual-external-kafka.json <<-_RBEOF_
 {
   "id": "ipvirtual-external-kafka"
