@@ -28,8 +28,7 @@ def get_nodes
 end
 
 def is_in_node(service, node)
-  output = `consul catalog services -node=#{node}`.strip
-  output.match?(/^#{Regexp.escape(service)}$/)
+  `/usr/lib/redborder/bin/rb_node_services -n #{service}`.split("\n").map(&:strip).include?(node)
 end
 
 def get_indexers

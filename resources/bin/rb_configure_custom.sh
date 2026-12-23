@@ -16,38 +16,19 @@ MANAGERMODE=$(serf members -status alive -name=$CLIENTNAME -format=json | jq -r 
 # Get cdomain
 [ -f /etc/redborder/cdomain ] && cdomain=$(head -n 1 $RBETC/cdomain | tr '\n' ' ' | awk '{print $1}')
 
-# Change resolv.conf file temporally
+# Keep the original DNS servers (chef-client uses them for /etc/resolv.conf)
 cp -f /etc/resolv.conf $RBETC/original_resolv.conf
 
-# Check if consul ready and get IP
-CONSULIP=$(serf members -tag consul=ready | awk {'print $2'} |cut -d ":" -f 1 | head -n1)
-valid_ip $CONSULIP
-if [ "x$?" == "x0" ]; then
-  # Use correct search domain
-  sed -i "s/search .*/search node.$cdomain service.$cdomain $cdomain/g" /etc/resolv.conf
-  # Use Consul IP as DNS
-  sed -i "s/nameserver .*/nameserver $CONSULIP/g" /etc/resolv.conf
-  # Check if chef-server is registered in consul
-  ret=$(curl $CONSULIP:8500/v1/catalog/services 2> /dev/null | jq .erchef)
-  s3_ret=$(curl $CONSULIP:8500/v1/catalog/services 2> /dev/null | jq .s3)
-else
-  ret="null"
-  s3_ret="null"
-fi
+# Bootstrap names in /etc/hosts. Once chef-client runs, rb_update_hosts.sh
+# replaces them with all the managers that run each service
+IPLEADER=$(serf members -status alive -tag leader=ready | awk {'print $2'} |cut -d ":" -f 1 | head -n1)
+[ "x$IPLEADER" == "x" ] && IPLEADER=$(serf members -status alive -tag cluster=ready | awk {'print $2'} |cut -d ":" -f 1 | head -n1)
+grep -q erchef.service.${cdomain} /etc/hosts
+[ $? -ne 0 -a "x$IPLEADER" != "x" ] && echo "$IPLEADER   erchef.service.${cdomain}" >> /etc/hosts
 
-if [ "x$ret" == "xnull" -o "x$ret" == "x" ]; then #If not chef-server registered
-  # Get IP leader as a chef-server IP and Add chef-server IP to /etc/hosts
-  IPLEADER=$(serf members -tag leader=ready | awk {'print $2'} |cut -d ":" -f 1 | head -n1)
-  grep -q erchef.service.${cdomain} /etc/hosts
-  [ $? -ne 0 ] && echo "$IPLEADER   erchef.service.${cdomain}" >> /etc/hosts
-fi
-
-if [ "x$s3_ret" == "xnull" -o "x$s3_ret" == "x" ]; then #If not s3 registered
-  # Get IP s3 as a s3 service IP and Add s3 IP to /etc/hosts
-  IP_S3=$(serf members -tag s3=ready | awk {'print $2'} |cut -d ":" -f 1 | head -n1)
-  grep -q s3.service.${cdomain} /etc/hosts
-  [ $? -ne 0 ] && echo "$IP_S3   s3.service.${cdomain}" >> /etc/hosts
-fi
+IP_S3=$(serf members -status alive -tag s3=ready | awk {'print $2'} |cut -d ":" -f 1 | head -n1)
+grep -q s3.service.${cdomain} /etc/hosts
+[ $? -ne 0 -a "x$IP_S3" != "x" ] && echo "$IP_S3   s3.service s3.service.${cdomain}" >> /etc/hosts
 
 # Add master.postgresql.service to /etc/hosts
 IP_PG=$(serf members -tag postgresql=ready | awk {'print $2'} |cut -d ":" -f 1 | head -n1)

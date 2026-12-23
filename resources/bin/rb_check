@@ -32,7 +32,6 @@ CHECKS=(
   "io:commons/rb_check_io.rb:1:"
   "services:commons/rb_check_services.rb:1:service"
   "chef:chef/rb_check_chef.rb:1:erchef"
-  "consul:consul/rb_check_consul.rb:1:"
   "zookeeper:zookeeper/rb_check_zookeeper.rb:1:z"
   "kafka:kafka/rb_check_kafka.rb:1:queue,k"
   "memcached:memcached/rb_check_memcached.rb:1:"
