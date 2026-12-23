@@ -64,11 +64,27 @@ def execute_command_on_node(node, command)
   `/usr/lib/redborder/bin/rb_manager_utils.sh -e -n #{node} -s "#{command}"`
 end
 
+# Managers of the cluster in serf. A member that is not alive and has no chef node any more is a
+# retired manager (rb_cluster_members.sh retire deletes its node) that serf still lists until it
+# reaps it: it is left out. A manager just switched off keeps its node, and it is still checked
 def get_cluster_members
-  members = JSON.parse(`serf members -format json 2>/dev/null`)
-  members["members"].map { |member| member["name"] }
+  @cluster_members ||= begin
+    members = JSON.parse(`serf members -format json 2>/dev/null`)["members"]
+    members.reject { |member| member["status"] != "alive" && !chef_node_exists?(member["name"]) }
+           .map { |member| member["name"] }
+  rescue StandardError
+    []
+  end
+end
+
+# false only if the chef server says the node does not exist (any other error: true)
+def chef_node_exists?(node_name)
+  get_node(node_name)
+  true
+rescue Net::HTTPClientException => e
+  e.response.code != "404"
 rescue StandardError
-  []
+  true
 end
 
 def get_node(node_name)
@@ -82,6 +98,9 @@ end
 def get_enabled_services(node_name)
   services = get_node(node_name).attributes['redborder']['services'] || {}
   services.select { |_service, enabled| enabled == true }.keys
+rescue Net::HTTPClientException => e
+  raise unless e.response.code == "404"
+  [] # no chef node (retired manager): no services
 end
 
 def get_nodes_with_service(service=nil)
