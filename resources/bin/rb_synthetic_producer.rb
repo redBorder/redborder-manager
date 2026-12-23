@@ -60,21 +60,8 @@ threads = opt["p"].to_s.strip
 
 implemented_topics("#{topic}") if (!File.exist?(config_file) && opt["c"].nil?)
 
-begin
-  raise("Consul is not installed") if (!system(`consul &>/dev/null`).nil?)
-rescue RuntimeError => e
-  puts "[ERROR] " + e.message
-  exit 0
-end
-
-begin
-  zk = `consul catalog services | grep -i zookeeper`
-  raise("Something went wrong with Consul. Zookeeper service is not registered.") if (zk.eql? "")
-rescue RuntimeError => e
-  puts "[ERROR] " + e.message
-  puts
-  puts "These services are registered in Consul:"
-  puts `consul catalog services`
+unless system("getent hosts zookeeper.service &>/dev/null")
+  puts "[ERROR] zookeeper.service cannot be resolved (see /etc/hosts). Is zookeeper running in the cluster?"
   exit 0
 end
 
