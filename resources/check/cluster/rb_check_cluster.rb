@@ -85,7 +85,8 @@ zk_nodes = (get_nodes_with_service('zookeeper') & managers).sort
 unless zk_nodes.empty?
   subtitle("Zookeeper myid is the member id", colorless, quiet)
   zk_nodes.each do |name|
-    myid = execute_command_on_node(name, 'cat /tmp/zookeeper/myid 2>/dev/null').strip
+    # /var/lib/zookeeper since cookbook-zookeeper moved the data out of /tmp (kept there before)
+    myid = execute_command_on_node(name, 'cat /var/lib/zookeeper/myid 2>/dev/null || cat /tmp/zookeeper/myid 2>/dev/null').strip
     if ids[name] && myid == ids[name].to_s
       print_ok("#{name} (myid #{myid})", colorless, quiet)
     else
