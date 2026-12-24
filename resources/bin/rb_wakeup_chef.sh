@@ -18,7 +18,9 @@ function wakeup() {
     /usr/bin/systemctl status chef-client &>/dev/null
     if [ $? -eq 0 ]; then
       echo -n "Waking up chef-client: "
-    	/usr/bin/systemctl kill -s USR1 chef-client
+    	# Only to cinc-client: by default the signal goes to every process of the unit,
+    	# and kills the commands of a running converge (firewall-cmd, bash...)
+    	/usr/bin/systemctl kill --kill-whom=main -s USR1 chef-client
       if [ $? -eq 0 ]; then
         success
       else
