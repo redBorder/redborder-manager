@@ -34,14 +34,15 @@ grep -q s3.service.${cdomain} /etc/hosts
 IP_PG=$(serf members -tag postgresql=ready | awk {'print $2'} |cut -d ":" -f 1 | head -n1)
 echo "$IP_PG master.postgresql.service" >> /etc/hosts
 
-# Get chef validator and admin certificates
-$RBBIN/serf-query-file -q certificate-validator > /tmp/cert && mv -Z /tmp/cert /etc/chef/redborder-validator.pem
+# Get chef validator and admin certificates. Each one goes through a file of mktemp (mode
+# 0600, random name): with a fixed /tmp name any user could read the key or plant a link
+KEYTMP=$(mktemp) && $RBBIN/serf-query-file -q certificate-validator > $KEYTMP && mv -Z $KEYTMP /etc/chef/redborder-validator.pem
 [ "x$?" != "x0" ] && error_title "ERROR getting redborder-validator.pem Chef certificate" && exit 1
 
-$RBBIN/serf-query-file -q certificate-admin > /tmp/cert && mv -Z /tmp/cert /etc/chef/admin.pem
+KEYTMP=$(mktemp) && $RBBIN/serf-query-file -q certificate-admin > $KEYTMP && mv -Z $KEYTMP /etc/chef/admin.pem
 [ "x$?" != "x0" ] && error_title "ERROR getting admin.pem Chef certificate" && exit 1
 
-$RBBIN/serf-query-file -q databag-secret > /tmp/encrypted_data_bag_secret && mv -Z /tmp/encrypted_data_bag_secret /etc/chef/encrypted_data_bag_secret
+KEYTMP=$(mktemp) && $RBBIN/serf-query-file -q databag-secret > $KEYTMP && mv -Z $KEYTMP /etc/chef/encrypted_data_bag_secret
 [ "x$?" != "x0" ] && error_title "ERROR getting encrypted_data_bag_secret Chef data bag secret" && exit 1
 
 #############################
@@ -98,8 +99,8 @@ knife group add client `hostname -s` admins &>/dev/null
 e_title "Configuring Chef-Client. Please wait...  "
 e_title "redborder install run $(date)" #>>/root/.install-chef-client.log
 chef-client #&>/root/.install-chef-client.log
-# Set client.pem as readable
-chmod a+r /etc/chef/client.pem
+# The permissions of client.pem (and of the other chef keys) are set by the chef-client run
+# (cookbook rb-manager): only root and the group webui can read it
 
 e_title "Enabling chef-client service"
 systemctl enable chef-client
