@@ -91,7 +91,9 @@ function configure_dataBags(){
 
   # Data bag encrypted key
   [ "x$DATABAGKEY" == "x" ] && DATABAGKEY="`< /dev/urandom tr -dc A-Za-z0-9 | head -c128 | sed 's/ //g'`"
-  echo $DATABAGKEY > /etc/chef/encrypted_data_bag_secret
+  # Only root can read it until the chef-client run (cookbook rb-manager) gives it to the group webui
+  (umask 077; echo $DATABAGKEY > /etc/chef/encrypted_data_bag_secret)
+  chmod 0600 /etc/chef/encrypted_data_bag_secret
 
   # Obtaining chef database current configuration
   OPSCODE_DBHOST="`grep {db_host $ERCHEFCFG | sed 's/[^"]*"//' | sed 's/"},[ ]*$//'`"
@@ -501,8 +503,8 @@ function configure_leader(){
   # Adding chef role to node
   knife node -c /root/.chef/knife.rb run_list add $CLIENTNAME "role[manager]"
   knife node -c /root/.chef/knife.rb run_list add $CLIENTNAME "role[$CLIENTNAME]"
-  # Set client.pem as readable
-  chmod a+r /etc/chef/client.pem
+  # The permissions of client.pem (and of the other chef keys) are set by the chef-client run
+  # (cookbook rb-manager): only root and the group webui can read it
 
   # MANAGER MODES
   e_title "Configuring manager mode"
