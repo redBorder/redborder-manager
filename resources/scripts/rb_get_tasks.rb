@@ -19,7 +19,6 @@ require 'json'
 require "getopt/std"
 require 'net/http'
 require 'zookeeper'
-require 'chef'
 
 opt = Getopt::Std.getopts("hwprcoudn")
 
@@ -34,15 +33,6 @@ def usage
   printf("  * -d -> get all desired capacity used in %% (always integer)\n")
   printf("  * -u -> get current indexer running tasks\n")
   printf("  * -n -> show only num\n")
-end
-
-def load_node
-  Chef::Config.from_file('/etc/chef/client.rb')
-  Chef::Config[:node_name] = 'admin'
-  Chef::Config[:client_key] = '/etc/chef/admin.pem'
-  Chef::Config[:http_retry_count] = 5
-
-  Chef::Node.load(`hostname`.split('.')[0])
 end
 
 def get_size(node, url)
@@ -67,15 +57,9 @@ def get_router_from_zk(zookeeper_host = 'zookeeper.service:2181')
   "#{info['address']}:#{info['port']}"
 end
 
-def get_all_zk_nodes
-  node = load_node
-  node['redborder']['managers_per_services']['zookeeper']
-    .map(&:strip)
-    .map { |h| h.split('.').first + ".node." + node['redborder']['cdomain'] + ":" + node['redborder']['zookeeper']['port'].to_s }
-    .join(',')
-end
-
-router = get_router_from_zk(get_all_zk_nodes)
+# zookeeper.service (/etc/hosts) has the address of every zookeeper manager, as in the
+# druid config. It runs as redborder-monitor too, so it must not need the chef keys
+router = get_router_from_zk('zookeeper.service:2181')
 
 if opt["h"]
   usage
