@@ -41,6 +41,12 @@ function create_with_retries() {
     [ $attempt -lt 5 ] || break
     sleep 10
     wait_for_erchef
+    # Never in an installed leader (run again): the user and the org are in use there, and
+    # org-delete removes every node, client, role and data bag of the cluster
+    if [ -f /etc/redborder/cluster-installed.txt ]; then
+      error_title "ERROR the $kind $name has no key file in an installed leader: not deleting it"
+      return 1
+    fi
     if cinc_server_ctl $kind-show $name &>/dev/null; then
       echo "INFO: the $kind $name was created without its key, deleting it before the next attempt"
       cinc_server_ctl $kind-delete $name -y
