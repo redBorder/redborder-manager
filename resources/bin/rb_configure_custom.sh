@@ -12,6 +12,26 @@ CHEF_RETRY_WAIT=30
 # validator (erchef timing out under load). The node was left without client, node and run list,
 # and the script still ended with "configured!". Each chef step below is retried and checked.
 
+# Waits before the next attempt (not after the last one). With a random part: the managers that
+# failed together under load do not all come back to erchef at the same time
+function chef_retry_wait() {
+  local attempt=$1
+  [ "$attempt" -lt "$CHEF_ATTEMPTS" ] && sleep $((CHEF_RETRY_WAIT + RANDOM % CHEF_RETRY_WAIT))
+  return 0
+}
+
+# Uploads the role of this manager (/var/chef/data/role/<hostname>.json)
+function upload_chef_role() {
+  local attempt
+  for attempt in $(seq 1 $CHEF_ATTEMPTS); do
+    knife role -c $KNIFE_RB from file /var/chef/data/role/$CLIENTNAME.json
+    knife role -c $KNIFE_RB show $CLIENTNAME &>/dev/null && return 0
+    error_title "WARNING: uploading the role $CLIENTNAME failed (attempt $attempt/$CHEF_ATTEMPTS)"
+    chef_retry_wait $attempt
+  done
+  return 1
+}
+
 # Registers the client and the node of this manager in the chef server
 function register_chef_client() {
   local attempt
@@ -24,7 +44,7 @@ function register_chef_client() {
     # A failed registration can leave the client in the chef server without its key here,
     # and the validator cannot create it again until it is deleted
     [ ! -f /etc/chef/client.pem ] && knife client -c $KNIFE_RB delete $CLIENTNAME -y &>/dev/null
-    sleep $CHEF_RETRY_WAIT
+    chef_retry_wait $attempt
   done
   return 1
 }
@@ -47,14 +67,16 @@ function add_chef_run_list() {
     done <<< "$(missing_chef_roles)"
     [ -z "$(missing_chef_roles)" ] && return 0
     error_title "WARNING: adding the roles to the run list failed (attempt $attempt/$CHEF_ATTEMPTS)"
-    sleep $CHEF_RETRY_WAIT
+    chef_retry_wait $attempt
   done
   return 1
 }
 
-# Checks that the client of this node is in the admins group of the chef server
+# Checks that the client of this node is in the admins group of the chef server (the clients of
+# the group only: the text output also has its users and actors, and grep -w would take
+# "jenkins-manager1" for "manager1")
 function in_chef_admins_group() {
-  knife group -c $KNIFE_RB show admins 2>/dev/null | grep -qw "$CLIENTNAME"
+  knife group -c $KNIFE_RB show admins -F json 2>/dev/null | jq -e --arg c "$CLIENTNAME" '.clients | index($c)' &>/dev/null
 }
 
 # Adds the client of this node to the admins group of the chef server
@@ -64,7 +86,7 @@ function add_chef_admins_group() {
     in_chef_admins_group || knife group -c $KNIFE_RB add client $CLIENTNAME admins &>/dev/null
     in_chef_admins_group && return 0
     error_title "WARNING: adding $CLIENTNAME to the admins group failed (attempt $attempt/$CHEF_ATTEMPTS)"
-    sleep $CHEF_RETRY_WAIT
+    chef_retry_wait $attempt
   done
   return 1
 }
@@ -134,19 +156,22 @@ e_title "Creating custom chef role"
 mv /var/chef/data/role/manager_node.json /var/chef/data/role/$(hostname -s).json
 # Change hostname in new role
 sed -i "s/manager_node/$(hostname -s)/g" /var/chef/data/role/$(hostname -s).json
-# Upload custom role
-knife role -c /root/.chef/knife.rb from file /var/chef/data/role/$CLIENTNAME.json
+# Upload custom role (chef-client fails on every run if its run list has a role that is not there)
+if ! upload_chef_role; then
+  error_title "ERROR uploading the role $CLIENTNAME to the chef server, custom node NOT configured. Run rb_configure_custom.sh again"
+  exit 1
+fi
 
 # Create chef node and client from files in /etc/chef
 e_title "Registering chef-client ..."
 if ! register_chef_client; then
-  error_title "ERROR registering $CLIENTNAME in the chef server, custom node NOT configured"
+  error_title "ERROR registering $CLIENTNAME in the chef server, custom node NOT configured. Run rb_configure_custom.sh again"
   exit 1
 fi
 
 # Adding chef roles to node
 if ! add_chef_run_list; then
-  error_title "ERROR adding the roles to the run list of $CLIENTNAME, custom node NOT configured"
+  error_title "ERROR adding the roles to the run list of $CLIENTNAME, custom node NOT configured. Run rb_configure_custom.sh again"
   exit 1
 fi
 
@@ -164,7 +189,7 @@ yum clean all
 
 #Add client to admins group
 if ! add_chef_admins_group; then
-  error_title "ERROR adding $CLIENTNAME to the admins group of the chef server, custom node NOT configured"
+  error_title "ERROR adding $CLIENTNAME to the admins group of the chef server, custom node NOT configured. Run rb_configure_custom.sh again"
   exit 1
 fi
 
