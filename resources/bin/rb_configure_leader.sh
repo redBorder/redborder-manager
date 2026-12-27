@@ -26,16 +26,25 @@ function wait_for_erchef() {
   return 1
 }
 
-# Runs a cinc-server-ctl command that creates a key file, until the file is there
-# (create_with_retries <file> <cinc-server-ctl arguments...>)
+# Runs a cinc-server-ctl command that creates a user or an organization and its key file, until
+# the file is there (create_with_retries <file> <user|org> <name> <cinc-server-ctl arguments...>).
+# Under load the command can create the object and fail before writing the key: every attempt
+# after that would get a 409 (already exists), so before a new attempt the object is deleted
+# when it is there without its key (a new installation: nothing else uses it yet)
 function create_with_retries() {
-  local file=$1 attempt
-  shift
+  local file=$1 kind=$2 name=$3 attempt
+  shift 3
   for attempt in 1 2 3 4 5; do
     cinc_server_ctl "$@"
     [ -s "$file" ] && return 0
     error_title "WARNING: cinc-server-ctl $1 failed (attempt $attempt/5)"
-    [ $attempt -lt 5 ] && sleep 10 && wait_for_erchef
+    [ $attempt -lt 5 ] || break
+    sleep 10
+    wait_for_erchef
+    if cinc_server_ctl $kind-show $name &>/dev/null; then
+      echo "INFO: the $kind $name was created without its key, deleting it before the next attempt"
+      cinc_server_ctl $kind-delete $name -y
+    fi
   done
   return 1
 }
@@ -484,9 +493,11 @@ function create_buckets(){
 
 function configure_leader(){
   # Check if leader is configuring now
+  # With an error: rb_bootstrap_leader.rb sets leader=ready when this script ends without one, and
+  # a lock left by a run that failed would announce a leader that is not configured
   if [ -f /var/lock/leader-configuring.lock ]; then
-    echo "INFO: this manager is being configuring just now!"
-    exit 0
+    error_title "ERROR this manager is being configured by another run (/var/lock/leader-configuring.lock). If no other run is going on, remove the lock and run rb_configure_leader.sh again"
+    exit 1
   fi
   touch /var/lock/leader-configuring.lock
 
@@ -657,13 +668,13 @@ fi
 
 # Chef user creation
 # $ chef-server-ctl user-create USER_NAME FIRST_NAME LAST_NAME EMAIL 'PASSWORD' --filename FILE_NAME
-if ! create_with_retries /etc/cinc-project/$CHEFUSER.pem user-create $CHEFUSER $CHEFUSER $CHEFUSER $CHEFUSER@$cdomain \'$CHEFPASS\' --filename /etc/cinc-project/$CHEFUSER.pem; then
+if ! create_with_retries /etc/cinc-project/$CHEFUSER.pem user $CHEFUSER user-create $CHEFUSER $CHEFUSER $CHEFUSER $CHEFUSER@$cdomain \'$CHEFPASS\' --filename /etc/cinc-project/$CHEFUSER.pem; then
   error_title "ERROR creating the chef user $CHEFUSER, leader node NOT configured"
   exit 1
 fi
 # Chef organization creation
 # $ chef-server-ctl org-create short_name 'full_organization_name' --association_user user_name --filename ORGANIZATION-validator.pem
-if ! create_with_retries /etc/cinc-project/$CHEFORG-validator.pem org-create $CHEFORG \'$CHEFORG\' --association_user $CHEFUSER --filename /etc/cinc-project/$CHEFORG-validator.pem; then
+if ! create_with_retries /etc/cinc-project/$CHEFORG-validator.pem org $CHEFORG org-create $CHEFORG \'$CHEFORG\' --association_user $CHEFUSER --filename /etc/cinc-project/$CHEFORG-validator.pem; then
   error_title "ERROR creating the chef organization $CHEFORG, leader node NOT configured"
   exit 1
 fi
