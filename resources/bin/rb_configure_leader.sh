@@ -13,6 +13,33 @@ function cinc_server_ctl() {
   env -u GEM_HOME -u GEM_PATH -u GEM_ROOT -u RUBYOPT -u RUBYLIB -u BUNDLE_GEMFILE /usr/bin/cinc-server-ctl "$@"
 }
 
+# Waits until erchef answers "pong" in /_status: erchef and its upstreams (postgresql, bifrost and
+# opensearch) are up. After cinc-server-ctl reconfigure opensearch is the last one, and user-create
+# and org-create fail until it is (a fixed sleep 30 was used before: enough most of the times)
+function wait_for_erchef() {
+  local attempt
+  for attempt in $(seq 1 60); do
+    # jq -en with input: jq 1.6 -e exits 0 with no input at all (erchef not answering yet)
+    curl -sk --max-time 5 https://localhost:4443/_status | jq -en 'input | .status == "pong"' &>/dev/null && return 0
+    sleep 5
+  done
+  return 1
+}
+
+# Runs a cinc-server-ctl command that creates a key file, until the file is there
+# (create_with_retries <file> <cinc-server-ctl arguments...>)
+function create_with_retries() {
+  local file=$1 attempt
+  shift
+  for attempt in 1 2 3 4 5; do
+    cinc_server_ctl "$@"
+    [ -s "$file" ] && return 0
+    error_title "WARNING: cinc-server-ctl $1 failed (attempt $attempt/5)"
+    [ $attempt -lt 5 ] && sleep 10 && wait_for_erchef
+  done
+  return 1
+}
+
 function configure_db(){
   # Configuring database passwords
   [ "x$REDBORDERDBPASS" == "x" ] && REDBORDERDBPASS="`< /dev/urandom tr -dc A-Za-z0-9 | head -c128 | sed 's/ //g'`"
@@ -622,16 +649,24 @@ cinc_server_ctl reconfigure | tee -a /root/.install-cinc-server.log
 # TODO: check if this is the way or file acls
 [ -f /etc/cinc-project/private-cinc-secrets.json ] && chown cinc. /etc/cinc-project/private-cinc-secrets.json
 
-# TODO: Check why we need to sleep here
-echo "Sleeping for 30 seconds"
-sleep 30
+e_title "Waiting for erchef"
+if ! wait_for_erchef; then
+  error_title "ERROR erchef is not ready after 5 minutes, leader node NOT configured"
+  exit 1
+fi
 
 # Chef user creation
 # $ chef-server-ctl user-create USER_NAME FIRST_NAME LAST_NAME EMAIL 'PASSWORD' --filename FILE_NAME
-cinc_server_ctl user-create $CHEFUSER $CHEFUSER $CHEFUSER $CHEFUSER@$cdomain \'$CHEFPASS\' --filename /etc/cinc-project/$CHEFUSER.pem
+if ! create_with_retries /etc/cinc-project/$CHEFUSER.pem user-create $CHEFUSER $CHEFUSER $CHEFUSER $CHEFUSER@$cdomain \'$CHEFPASS\' --filename /etc/cinc-project/$CHEFUSER.pem; then
+  error_title "ERROR creating the chef user $CHEFUSER, leader node NOT configured"
+  exit 1
+fi
 # Chef organization creation
 # $ chef-server-ctl org-create short_name 'full_organization_name' --association_user user_name --filename ORGANIZATION-validator.pem
-cinc_server_ctl org-create $CHEFORG \'$CHEFORG\' --association_user $CHEFUSER --filename /etc/cinc-project/$CHEFORG-validator.pem
+if ! create_with_retries /etc/cinc-project/$CHEFORG-validator.pem org-create $CHEFORG \'$CHEFORG\' --association_user $CHEFUSER --filename /etc/cinc-project/$CHEFORG-validator.pem; then
+  error_title "ERROR creating the chef organization $CHEFORG, leader node NOT configured"
+  exit 1
+fi
 
 # This node is the chef-server primary: the only one that runs erchef (cookbook cinc-server)
 echo "$CLIENTNAME" > /etc/redborder/chef-server-primary
