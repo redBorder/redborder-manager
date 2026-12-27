@@ -60,7 +60,12 @@ required_services.each { |service|
 
 #Execute configure leader script
 puts "INFO: execute configure leader script"
-system("rb_configure_leader.sh")
+# It exits with an error when the chef server could not be configured: the leader tag is not set
+# to ready (the other managers would join a broken leader) and rb-bootstrap.service fails
+unless system("rb_configure_leader.sh")
+  puts "ERROR: rb_configure_leader.sh failed, the node is NOT configured"
+  exit 1
+end
 
 #Set tag leader=ready
 puts "INFO: setting leader tag to ready"

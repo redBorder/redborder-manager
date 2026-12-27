@@ -13,6 +13,78 @@ function cinc_server_ctl() {
   env -u GEM_HOME -u GEM_PATH -u GEM_ROOT -u RUBYOPT -u RUBYLIB -u BUNDLE_GEMFILE /usr/bin/cinc-server-ctl "$@"
 }
 
+# Waits until erchef answers "pong" in /_status: erchef and its upstreams (postgresql, bifrost and
+# opensearch) are up. After cinc-server-ctl reconfigure opensearch is the last one, and user-create
+# and org-create fail until it is (a fixed sleep 30 was used before: enough most of the times)
+function wait_for_erchef() {
+  local attempt
+  for attempt in $(seq 1 60); do
+    # jq -en with input: jq 1.6 -e exits 0 with no input at all (erchef not answering yet)
+    curl -sk --max-time 5 https://localhost:4443/_status | jq -en 'input | .status == "pong"' &>/dev/null && return 0
+    sleep 5
+  done
+  return 1
+}
+
+# Prints whether a chef user or org is in the chef server: exists, missing or unknown
+# (chef_object_state <user|org> <name>). cinc-server-ctl exits with 100 both when the object is not
+# found and when erchef does not answer: only "could not be found" in its output means missing
+function chef_object_state() {
+  local out
+  out=$(cinc_server_ctl $1-show $2 2>&1) && { echo exists; return; }
+  echo "$out" | grep -q "could not be found" && echo missing || echo unknown
+}
+
+# Runs a cinc-server-ctl command that creates a user or an organization and its key file, until
+# the file is there (create_with_retries <file> <user|org> <name> <cinc-server-ctl arguments...>).
+# Under load the command can create the object and fail before writing the key: every attempt
+# after that would get a 409 (already exists), so before a new attempt the object is deleted
+# when it is there without its key. Only an object created by this run: one that was already in
+# the chef server (an installed leader run again, or a new leader on an external postgresql that
+# has the cluster) is in use, and org-delete removes every node, client, role and data bag
+function create_with_retries() {
+  local file=$1 kind=$2 name=$3 attempt state
+  shift 3
+  # Before the first attempt: is the object already in the chef server?
+  for attempt in 1 2 3 4 5; do
+    state=$(chef_object_state $kind $name)
+    [ "$state" != "unknown" ] && break
+    error_title "WARNING: cannot check if the $kind $name is in the chef server (attempt $attempt/5)"
+    [ $attempt -lt 5 ] && sleep 10 && wait_for_erchef
+  done
+  case $state in
+    exists)
+      [ -s "$file" ] && return 0
+      error_title "ERROR the $kind $name is already in the chef server and its key is not in $file: not creating or deleting it"
+      return 1
+      ;;
+    unknown)
+      error_title "ERROR cannot check if the $kind $name is in the chef server: not creating it"
+      return 1
+      ;;
+  esac
+  # missing: this run creates it
+  for attempt in 1 2 3 4 5; do
+    cinc_server_ctl "$@"
+    [ -s "$file" ] && return 0
+    error_title "WARNING: cinc-server-ctl $1 failed (attempt $attempt/5)"
+    [ $attempt -lt 5 ] || break
+    sleep 10
+    wait_for_erchef
+    # Second guard: never in an installed leader
+    if [ -f /etc/redborder/cluster-installed.txt ]; then
+      error_title "ERROR the $kind $name has no key file in an installed leader: not deleting it"
+      return 1
+    fi
+    # Only when it is surely there (not when erchef does not answer)
+    if [ "$(chef_object_state $kind $name)" == "exists" ]; then
+      echo "INFO: the $kind $name was created by this run without its key, deleting it before the next attempt"
+      cinc_server_ctl $kind-delete $name -y
+    fi
+  done
+  return 1
+}
+
 function configure_db(){
   # Configuring database passwords
   [ "x$REDBORDERDBPASS" == "x" ] && REDBORDERDBPASS="`< /dev/urandom tr -dc A-Za-z0-9 | head -c128 | sed 's/ //g'`"
@@ -457,9 +529,11 @@ function create_buckets(){
 
 function configure_leader(){
   # Check if leader is configuring now
+  # With an error: rb_bootstrap_leader.rb sets leader=ready when this script ends without one, and
+  # a lock left by a run that failed would announce a leader that is not configured
   if [ -f /var/lock/leader-configuring.lock ]; then
-    echo "INFO: this manager is being configuring just now!"
-    exit 0
+    error_title "ERROR this manager is being configured by another run (/var/lock/leader-configuring.lock). If no other run is going on, remove the lock and run rb_configure_leader.sh again"
+    exit 1
   fi
   touch /var/lock/leader-configuring.lock
 
@@ -622,16 +696,24 @@ cinc_server_ctl reconfigure | tee -a /root/.install-cinc-server.log
 # TODO: check if this is the way or file acls
 [ -f /etc/cinc-project/private-cinc-secrets.json ] && chown cinc. /etc/cinc-project/private-cinc-secrets.json
 
-# TODO: Check why we need to sleep here
-echo "Sleeping for 30 seconds"
-sleep 30
+e_title "Waiting for erchef"
+if ! wait_for_erchef; then
+  error_title "ERROR erchef is not ready after 5 minutes, leader node NOT configured"
+  exit 1
+fi
 
 # Chef user creation
 # $ chef-server-ctl user-create USER_NAME FIRST_NAME LAST_NAME EMAIL 'PASSWORD' --filename FILE_NAME
-cinc_server_ctl user-create $CHEFUSER $CHEFUSER $CHEFUSER $CHEFUSER@$cdomain \'$CHEFPASS\' --filename /etc/cinc-project/$CHEFUSER.pem
+if ! create_with_retries /etc/cinc-project/$CHEFUSER.pem user $CHEFUSER user-create $CHEFUSER $CHEFUSER $CHEFUSER $CHEFUSER@$cdomain \'$CHEFPASS\' --filename /etc/cinc-project/$CHEFUSER.pem; then
+  error_title "ERROR creating the chef user $CHEFUSER, leader node NOT configured"
+  exit 1
+fi
 # Chef organization creation
 # $ chef-server-ctl org-create short_name 'full_organization_name' --association_user user_name --filename ORGANIZATION-validator.pem
-cinc_server_ctl org-create $CHEFORG \'$CHEFORG\' --association_user $CHEFUSER --filename /etc/cinc-project/$CHEFORG-validator.pem
+if ! create_with_retries /etc/cinc-project/$CHEFORG-validator.pem org $CHEFORG org-create $CHEFORG \'$CHEFORG\' --association_user $CHEFUSER --filename /etc/cinc-project/$CHEFORG-validator.pem; then
+  error_title "ERROR creating the chef organization $CHEFORG, leader node NOT configured"
+  exit 1
+fi
 
 # This node is the chef-server primary: the only one that runs erchef (cookbook cinc-server)
 echo "$CLIENTNAME" > /etc/redborder/chef-server-primary
