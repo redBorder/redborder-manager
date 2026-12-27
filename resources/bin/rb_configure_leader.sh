@@ -26,6 +26,15 @@ function wait_for_erchef() {
   return 1
 }
 
+# Prints whether a chef user or org is in the chef server: exists, missing or unknown
+# (chef_object_state <user|org> <name>). cinc-server-ctl exits with 100 both when the object is not
+# found and when erchef does not answer: only "could not be found" in its output means missing
+function chef_object_state() {
+  local out
+  out=$(cinc_server_ctl $1-show $2 2>&1) && { echo exists; return; }
+  echo "$out" | grep -q "could not be found" && echo missing || echo unknown
+}
+
 # Runs a cinc-server-ctl command that creates a user or an organization and its key file, until
 # the file is there (create_with_retries <file> <user|org> <name> <cinc-server-ctl arguments...>).
 # Under load the command can create the object and fail before writing the key: every attempt
@@ -34,13 +43,27 @@ function wait_for_erchef() {
 # the chef server (an installed leader run again, or a new leader on an external postgresql that
 # has the cluster) is in use, and org-delete removes every node, client, role and data bag
 function create_with_retries() {
-  local file=$1 kind=$2 name=$3 attempt
+  local file=$1 kind=$2 name=$3 attempt state
   shift 3
-  if cinc_server_ctl $kind-show $name &>/dev/null; then
-    [ -s "$file" ] && return 0
-    error_title "ERROR the $kind $name is already in the chef server and its key is not in $file: not creating or deleting it"
-    return 1
-  fi
+  # Before the first attempt: is the object already in the chef server?
+  for attempt in 1 2 3 4 5; do
+    state=$(chef_object_state $kind $name)
+    [ "$state" != "unknown" ] && break
+    error_title "WARNING: cannot check if the $kind $name is in the chef server (attempt $attempt/5)"
+    [ $attempt -lt 5 ] && sleep 10 && wait_for_erchef
+  done
+  case $state in
+    exists)
+      [ -s "$file" ] && return 0
+      error_title "ERROR the $kind $name is already in the chef server and its key is not in $file: not creating or deleting it"
+      return 1
+      ;;
+    unknown)
+      error_title "ERROR cannot check if the $kind $name is in the chef server: not creating it"
+      return 1
+      ;;
+  esac
+  # missing: this run creates it
   for attempt in 1 2 3 4 5; do
     cinc_server_ctl "$@"
     [ -s "$file" ] && return 0
@@ -53,7 +76,8 @@ function create_with_retries() {
       error_title "ERROR the $kind $name has no key file in an installed leader: not deleting it"
       return 1
     fi
-    if cinc_server_ctl $kind-show $name &>/dev/null; then
+    # Only when it is surely there (not when erchef does not answer)
+    if [ "$(chef_object_state $kind $name)" == "exists" ]; then
       echo "INFO: the $kind $name was created by this run without its key, deleting it before the next attempt"
       cinc_server_ctl $kind-delete $name -y
     fi
