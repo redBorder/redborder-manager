@@ -117,9 +117,10 @@ IP_S3=$(serf members -status alive -tag s3=ready | awk {'print $2'} |cut -d ":" 
 grep -q s3.service.${cdomain} /etc/hosts
 [ $? -ne 0 -a "x$IP_S3" != "x" ] && echo "$IP_S3   s3.service s3.service.${cdomain}" >> /etc/hosts
 
-# Add master.postgresql.service to /etc/hosts
+# Add master.postgresql.service to /etc/hosts (only once: the script can be run again)
 IP_PG=$(serf members -tag postgresql=ready | awk {'print $2'} |cut -d ":" -f 1 | head -n1)
-echo "$IP_PG master.postgresql.service" >> /etc/hosts
+grep -q master.postgresql.service /etc/hosts
+[ $? -ne 0 -a "x$IP_PG" != "x" ] && echo "$IP_PG master.postgresql.service" >> /etc/hosts
 
 # Get chef validator and admin certificates. Each one goes through a file of mktemp (mode
 # 0600, random name): with a fixed /tmp name any user could read the key or plant a link
@@ -153,7 +154,8 @@ sed -i "s/client\.pem/admin\.pem/g" /root/.chef/knife.rb
 
 # Create specific role for this node
 e_title "Creating custom chef role"
-mv /var/chef/data/role/manager_node.json /var/chef/data/role/$(hostname -s).json
+# Already renamed when the script is run again
+[ -f /var/chef/data/role/manager_node.json ] && mv /var/chef/data/role/manager_node.json /var/chef/data/role/$(hostname -s).json
 # Change hostname in new role
 sed -i "s/manager_node/$(hostname -s)/g" /var/chef/data/role/$(hostname -s).json
 # Upload custom role (chef-client fails on every run if its run list has a role that is not there)
