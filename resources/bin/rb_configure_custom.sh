@@ -4,6 +4,71 @@
 source /etc/profile
 source $RBLIB/rb_manager_functions.sh
 
+KNIFE_RB=/root/.chef/knife.rb
+CHEF_ATTEMPTS=5
+CHEF_RETRY_WAIT=30
+
+# With several managers joining at the same time the chef server can answer 403/500 to the
+# validator (erchef timing out under load). The node was left without client, node and run list,
+# and the script still ended with "configured!". Each chef step below is retried and checked.
+
+# Registers the client and the node of this manager in the chef server
+function register_chef_client() {
+  local attempt
+  for attempt in $(seq 1 $CHEF_ATTEMPTS); do
+    chef-client
+    if [ -f /etc/chef/client.pem ] && knife node -c $KNIFE_RB show $CLIENTNAME &>/dev/null; then
+      return 0
+    fi
+    error_title "WARNING: chef-client registration failed (attempt $attempt/$CHEF_ATTEMPTS)"
+    # A failed registration can leave the client in the chef server without its key here,
+    # and the validator cannot create it again until it is deleted
+    [ ! -f /etc/chef/client.pem ] && knife client -c $KNIFE_RB delete $CLIENTNAME -y &>/dev/null
+    sleep $CHEF_RETRY_WAIT
+  done
+  return 1
+}
+
+# Prints the roles of this manager that are not in its run list
+function missing_chef_roles() {
+  local role run_list
+  run_list=$(knife node -c $KNIFE_RB show $CLIENTNAME -r 2>/dev/null) || run_list=""
+  for role in "role[manager]" "role[$CLIENTNAME]"; do
+    echo "$run_list" | grep -qF "$role" || echo "$role"
+  done
+}
+
+# Adds the roles that are not yet in the run list of this node
+function add_chef_run_list() {
+  local attempt role
+  for attempt in $(seq 1 $CHEF_ATTEMPTS); do
+    while read -r role; do
+      [ -n "$role" ] && knife node -c $KNIFE_RB run_list add $CLIENTNAME "$role"
+    done <<< "$(missing_chef_roles)"
+    [ -z "$(missing_chef_roles)" ] && return 0
+    error_title "WARNING: adding the roles to the run list failed (attempt $attempt/$CHEF_ATTEMPTS)"
+    sleep $CHEF_RETRY_WAIT
+  done
+  return 1
+}
+
+# Checks that the client of this node is in the admins group of the chef server
+function in_chef_admins_group() {
+  knife group -c $KNIFE_RB show admins 2>/dev/null | grep -qw "$CLIENTNAME"
+}
+
+# Adds the client of this node to the admins group of the chef server
+function add_chef_admins_group() {
+  local attempt
+  for attempt in $(seq 1 $CHEF_ATTEMPTS); do
+    in_chef_admins_group || knife group -c $KNIFE_RB add client $CLIENTNAME admins &>/dev/null
+    in_chef_admins_group && return 0
+    error_title "WARNING: adding $CLIENTNAME to the admins group failed (attempt $attempt/$CHEF_ATTEMPTS)"
+    sleep $CHEF_RETRY_WAIT
+  done
+  return 1
+}
+
 ########
 # MAIN #
 ########
@@ -74,11 +139,16 @@ knife role -c /root/.chef/knife.rb from file /var/chef/data/role/$CLIENTNAME.jso
 
 # Create chef node and client from files in /etc/chef
 e_title "Registering chef-client ..."
-chef-client
+if ! register_chef_client; then
+  error_title "ERROR registering $CLIENTNAME in the chef server, custom node NOT configured"
+  exit 1
+fi
 
 # Adding chef roles to node
-knife node -c /root/.chef/knife.rb run_list add $CLIENTNAME "role[manager]"
-knife node -c /root/.chef/knife.rb run_list add $CLIENTNAME "role[$CLIENTNAME]"
+if ! add_chef_run_list; then
+  error_title "ERROR adding the roles to the run list of $CLIENTNAME, custom node NOT configured"
+  exit 1
+fi
 
 # MANAGER MODES
 e_title "Configuring manager mode"
@@ -93,7 +163,10 @@ $RBBIN/rb_update_timestamp &>/dev/null
 yum clean all
 
 #Add client to admins group
-knife group add client `hostname -s` admins &>/dev/null
+if ! add_chef_admins_group; then
+  error_title "ERROR adding $CLIENTNAME to the admins group of the chef server, custom node NOT configured"
+  exit 1
+fi
 
 # Multiple runs of chef-client
 e_title "Configuring Chef-Client. Please wait...  "
