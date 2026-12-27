@@ -76,7 +76,9 @@ function add_chef_run_list() {
 # the group only: the text output also has its users and actors, and grep -w would take
 # "jenkins-manager1" for "manager1")
 function in_chef_admins_group() {
-  knife group -c $KNIFE_RB show admins -F json 2>/dev/null | jq -e --arg c "$CLIENTNAME" '.clients | index($c)' &>/dev/null
+  # jq -en with input: jq 1.6 -e exits 0 with no input at all (knife failing), and the node was taken
+  # as a member of the group
+  knife group -c $KNIFE_RB show admins -F json 2>/dev/null | jq -en --arg c "$CLIENTNAME" 'input | .clients | index($c) != null' &>/dev/null
 }
 
 # Adds the client of this node to the admins group of the chef server
