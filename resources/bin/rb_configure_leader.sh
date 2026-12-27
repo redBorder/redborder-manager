@@ -30,10 +30,17 @@ function wait_for_erchef() {
 # the file is there (create_with_retries <file> <user|org> <name> <cinc-server-ctl arguments...>).
 # Under load the command can create the object and fail before writing the key: every attempt
 # after that would get a 409 (already exists), so before a new attempt the object is deleted
-# when it is there without its key (a new installation: nothing else uses it yet)
+# when it is there without its key. Only an object created by this run: one that was already in
+# the chef server (an installed leader run again, or a new leader on an external postgresql that
+# has the cluster) is in use, and org-delete removes every node, client, role and data bag
 function create_with_retries() {
   local file=$1 kind=$2 name=$3 attempt
   shift 3
+  if cinc_server_ctl $kind-show $name &>/dev/null; then
+    [ -s "$file" ] && return 0
+    error_title "ERROR the $kind $name is already in the chef server and its key is not in $file: not creating or deleting it"
+    return 1
+  fi
   for attempt in 1 2 3 4 5; do
     cinc_server_ctl "$@"
     [ -s "$file" ] && return 0
@@ -41,14 +48,13 @@ function create_with_retries() {
     [ $attempt -lt 5 ] || break
     sleep 10
     wait_for_erchef
-    # Never in an installed leader (run again): the user and the org are in use there, and
-    # org-delete removes every node, client, role and data bag of the cluster
+    # Second guard: never in an installed leader
     if [ -f /etc/redborder/cluster-installed.txt ]; then
       error_title "ERROR the $kind $name has no key file in an installed leader: not deleting it"
       return 1
     fi
     if cinc_server_ctl $kind-show $name &>/dev/null; then
-      echo "INFO: the $kind $name was created without its key, deleting it before the next attempt"
+      echo "INFO: the $kind $name was created by this run without its key, deleting it before the next attempt"
       cinc_server_ctl $kind-delete $name -y
     fi
   done
