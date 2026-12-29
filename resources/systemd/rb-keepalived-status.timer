@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh the state of the virtual IPs of keepalived every 30 seconds
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=30s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

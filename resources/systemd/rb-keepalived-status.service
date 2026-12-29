@@ -1,0 +1,7 @@
+[Unit]
+Description=State of the virtual IPs of keepalived for redborder-monitor
+After=keepalived.service firewalld.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/redborder/bin/rb_keepalived_status.sh -r
