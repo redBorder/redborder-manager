@@ -61,6 +61,8 @@ cp -r resources/chef/solo %{buildroot}/var/chef/
 install -D -m 0644 resources/etc/mode-list.yml %{buildroot}/usr/lib/redborder
 install -D -m 0644 resources/systemd/rb-init-conf.service %{buildroot}/usr/lib/systemd/system/rb-init-conf.service
 install -D -m 0644 resources/systemd/rb-bootstrap.service %{buildroot}/usr/lib/systemd/system/rb-bootstrap.service
+install -D -m 0644 resources/systemd/rb-keepalived-status.service %{buildroot}/usr/lib/systemd/system/rb-keepalived-status.service
+install -D -m 0644 resources/systemd/rb-keepalived-status.timer %{buildroot}/usr/lib/systemd/system/rb-keepalived-status.timer
 install -D -m 0755 resources/lib/dhclient-enter-hooks %{buildroot}/usr/lib/redborder/lib/dhclient-enter-hooks
 install -D -m 0644 resources/etc/01default_handlers.json %{buildroot}/etc/serf/01default_handlers.json
 
@@ -99,6 +101,8 @@ update-alternatives --set java $(find /usr/lib/jvm/*java-1.8.0-openjdk* -name "j
 /usr/lib/redborder/mode-list.yml
 /usr/lib/systemd/system/rb-init-conf.service
 /usr/lib/systemd/system/rb-bootstrap.service
+/usr/lib/systemd/system/rb-keepalived-status.service
+/usr/lib/systemd/system/rb-keepalived-status.timer
 /usr/lib/redborder/lib/rb_wiz_lib.rb
 /usr/lib/redborder/lib/rb_config_utils.rb
 /usr/lib/redborder/lib/rb_manager_functions.sh
