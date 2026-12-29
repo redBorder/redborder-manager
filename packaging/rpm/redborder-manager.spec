@@ -63,6 +63,8 @@ install -D -m 0644 resources/systemd/rb-init-conf.service %{buildroot}/usr/lib/s
 install -D -m 0644 resources/systemd/rb-bootstrap.service %{buildroot}/usr/lib/systemd/system/rb-bootstrap.service
 install -D -m 0644 resources/systemd/rb-keepalived-status.service %{buildroot}/usr/lib/systemd/system/rb-keepalived-status.service
 install -D -m 0644 resources/systemd/rb-keepalived-status.timer %{buildroot}/usr/lib/systemd/system/rb-keepalived-status.timer
+install -D -m 0644 resources/systemd/rb-root-monitors.service %{buildroot}/usr/lib/systemd/system/rb-root-monitors.service
+install -D -m 0644 resources/systemd/rb-root-monitors.timer %{buildroot}/usr/lib/systemd/system/rb-root-monitors.timer
 install -D -m 0755 resources/lib/dhclient-enter-hooks %{buildroot}/usr/lib/redborder/lib/dhclient-enter-hooks
 install -D -m 0644 resources/etc/01default_handlers.json %{buildroot}/etc/serf/01default_handlers.json
 
@@ -103,6 +105,8 @@ update-alternatives --set java $(find /usr/lib/jvm/*java-1.8.0-openjdk* -name "j
 /usr/lib/systemd/system/rb-bootstrap.service
 /usr/lib/systemd/system/rb-keepalived-status.service
 /usr/lib/systemd/system/rb-keepalived-status.timer
+/usr/lib/systemd/system/rb-root-monitors.service
+/usr/lib/systemd/system/rb-root-monitors.timer
 /usr/lib/redborder/lib/rb_wiz_lib.rb
 /usr/lib/redborder/lib/rb_config_utils.rb
 /usr/lib/redborder/lib/rb_manager_functions.sh
