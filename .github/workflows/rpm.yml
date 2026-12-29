@@ -1,4 +1,4 @@
-name: RPM Build and Upload
+name: RPM Build, SBOM, and Release
 
 on:
   push:
@@ -58,10 +58,30 @@ jobs:
         run: |
           find ./rpms -type f -not -name '*.rpm' -exec rm {} \;
 
+      - name: Install Syft
+        uses: anchore/sbom-action/download-syft@v0
+
+      # SBOM (SPDX) and scan report of the release (LINCE task 25): a Critical or High
+      # vulnerability with a fix stops the release
+      - name: Generate SBOM
+        run: |
+          syft scan dir:. --exclude ./rpms --source-name "${{ github.event.repository.name }}" --source-version "${{ env.TAG }}" -o spdx-json="${{ github.event.repository.name }}-sbom.spdx.json"
+
+      - name: Install Trivy
+        run: curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sudo sh -s -- -b /usr/local/bin
+
+      - name: Scan SBOM with Trivy
+        run: |
+          trivy sbom --format json --output "${{ github.event.repository.name }}-vulnerabilities.json" "${{ github.event.repository.name }}-sbom.spdx.json"
+          trivy sbom --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed "${{ github.event.repository.name }}-sbom.spdx.json"
+
       - name: Release
         uses: softprops/action-gh-release@v1
         with:
-          files: ./rpms/*
+          files: |
+            ./rpms/*
+            ${{ github.event.repository.name }}-sbom.spdx.json
+            ${{ github.event.repository.name }}-vulnerabilities.json
           tag_name: ${{ env.TAG }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
