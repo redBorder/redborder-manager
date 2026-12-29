@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh the monitors of redborder-monitor that need root every minute
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=60s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,9 @@
+[Unit]
+Description=Monitors of redborder-monitor that need root (IPMI, page cache)
+After=kafka.service
+
+[Service]
+Type=oneshot
+Nice=10
+TimeoutStartSec=50
+ExecStart=/usr/lib/redborder/bin/rb_root_monitors.sh -r
