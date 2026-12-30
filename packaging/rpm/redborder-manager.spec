@@ -63,8 +63,6 @@ install -D -m 0644 resources/systemd/rb-init-conf.service %{buildroot}/usr/lib/s
 install -D -m 0644 resources/systemd/rb-bootstrap.service %{buildroot}/usr/lib/systemd/system/rb-bootstrap.service
 install -D -m 0644 resources/systemd/rb-keepalived-status.service %{buildroot}/usr/lib/systemd/system/rb-keepalived-status.service
 install -D -m 0644 resources/systemd/rb-keepalived-status.timer %{buildroot}/usr/lib/systemd/system/rb-keepalived-status.timer
-install -D -m 0644 resources/systemd/rb-root-monitors.service %{buildroot}/usr/lib/systemd/system/rb-root-monitors.service
-install -D -m 0644 resources/systemd/rb-root-monitors.timer %{buildroot}/usr/lib/systemd/system/rb-root-monitors.timer
 install -D -m 0755 resources/lib/dhclient-enter-hooks %{buildroot}/usr/lib/redborder/lib/dhclient-enter-hooks
 install -D -m 0644 resources/etc/01default_handlers.json %{buildroot}/etc/serf/01default_handlers.json
 
@@ -105,8 +103,6 @@ update-alternatives --set java $(find /usr/lib/jvm/*java-1.8.0-openjdk* -name "j
 /usr/lib/systemd/system/rb-bootstrap.service
 /usr/lib/systemd/system/rb-keepalived-status.service
 /usr/lib/systemd/system/rb-keepalived-status.timer
-/usr/lib/systemd/system/rb-root-monitors.service
-/usr/lib/systemd/system/rb-root-monitors.timer
 /usr/lib/redborder/lib/rb_wiz_lib.rb
 /usr/lib/redborder/lib/rb_config_utils.rb
 /usr/lib/redborder/lib/rb_manager_functions.sh
@@ -116,6 +112,9 @@ update-alternatives --set java $(find /usr/lib/jvm/*java-1.8.0-openjdk* -name "j
 %doc
 
 %changelog
+* Tue Dec 29 2026 Miguel Negrón <manegron@redborder.com>
+- Move rb_root_monitors.sh and rb-root-monitors.timer to redborder-common, for the sensors too
+
 * Thu Nov 26 2026 Miguel Negrón <manegron@redborder.com>
 - Replace MinIO with SeaweedFS: s3cmd instead of mcli, no Requires mcli, chef-solo seaweedfs::configure_solo
 - Add rb_seaweedfs_status.sh to show the status of the SeaweedFS cluster
