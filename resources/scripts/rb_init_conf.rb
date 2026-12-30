@@ -80,6 +80,9 @@ unless network.nil? # network will not be defined in cloud deployments
   # Disable and stop NetworkManager
   system('systemctl disable NetworkManager &> /dev/null')
   system('systemctl stop NetworkManager &> /dev/null')
+  # NetworkManager-wait-online failed on the first boot (it waits for interfaces that are
+  # not configured): it does not run again, but it would stay failed until a reboot
+  system('systemctl reset-failed NetworkManager-wait-online &> /dev/null')
 
   system('systemctl enable network &> /dev/null')
   system('systemctl start network &> /dev/null')
