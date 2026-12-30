@@ -80,9 +80,12 @@ module Config_utils
      ret
    end
 
-    #TODO: Function to check encrypt key format
+    # Serf encrypt key: the base64 of 16, 24 or 32 bytes (AES-128, 192 or 256)
     def self.check_encryptkey(encrypt_key)
-      return true
+      return false unless encrypt_key.is_a?(String)
+      [16, 24, 32].include?(Base64.strict_decode64(encrypt_key.strip).bytesize)
+    rescue ArgumentError
+      false
     end
 
     # Function that return true if the interface dev has a default route or false if not

@@ -54,13 +54,20 @@ def config_serf(config, userdata_config)
         config["serf"]["multicast"] = false
     end
 
-    #Encrypt key generation
-    if userdata_config.has_key?("serf_encryptkey") and Config_utils.check_encryptkey(userdata_config.key("serf_encryptkey"))
-        config["serf"]["encrypt_key"] = userdata_config.key("serf_encryptkey")
-    else
-        #encrypt key must be generated from cdomain
-        config["serf"]["encrypt_key"] = Config_utils.get_encrypt_key(config["cdomain"])
+    # Encrypt key: required. Without it Serf would run without encryption and
+    # any host of the sync network could join and get the Chef keys and the
+    # data bag secret. It is never derived from cdomain (the same key in every
+    # install with the default domain)
+    encrypt_key = userdata_config["serf_encryptkey"].to_s.strip
+    if encrypt_key.empty?
+        STDERR.puts "ERROR: serf_encryptkey not provided in user-data. Generate one with: openssl rand -base64 32"
+        exit 1
     end
+    unless Config_utils.check_encryptkey(encrypt_key)
+        STDERR.puts "ERROR: serf_encryptkey is not valid: it must be the base64 of 16, 24 or 32 bytes"
+        exit 1
+    end
+    config["serf"]["encrypt_key"] = encrypt_key
 
     #Sync_net configuration
     if userdata_config.has_key?("sync_net") and Config_utils.check_ipv4(userdata_config["sync_net"])
