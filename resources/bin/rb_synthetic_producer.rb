@@ -68,7 +68,8 @@ end
 zk_host="kafka.service:2181"
 
 begin
-  system("/bin/java -jar /usr/share/synthetic-producer/synthetic-producer.jar -r #{rate} -t #{threads} -c #{config_file} -z #{zk_host}")
+  # synthetic-producer 1.6.0 needs Java 17 (/bin/java is Java 8)
+  system("/usr/lib/jvm/jre-17/bin/java -jar /usr/share/synthetic-producer/synthetic-producer.jar -r #{rate} -t #{threads} -c #{config_file} -z #{zk_host}")
 rescue SignalException => e
 rescue StandardError => e
 rescue Exception => e
