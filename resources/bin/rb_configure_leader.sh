@@ -383,6 +383,22 @@ _RBEOF_
 }
 _RBEOF_
 
+  # SNMP credentials of this installation, only readable by managers (passwords bag)
+  SNMP_AUTH_PASS="`< /dev/urandom tr -dc A-Za-z0-9 | head -c32 | sed 's/ //g'`"
+  SNMP_PRIV_PASS="`< /dev/urandom tr -dc A-Za-z0-9 | head -c32 | sed 's/ //g'`"
+  SNMP_INTERNAL_PASS="`< /dev/urandom tr -dc A-Za-z0-9 | head -c32 | sed 's/ //g'`"
+  SNMP_COMMUNITY="`< /dev/urandom tr -dc A-Za-z0-9 | head -c32 | sed 's/ //g'`"
+  cat > /var/chef/data/data_bag_encrypted/passwords/snmp.json <<-_RBEOF_
+{
+  "id": "snmp",
+  "username": "rb_snmp",
+  "auth_password": "$SNMP_AUTH_PASS",
+  "priv_password": "$SNMP_PRIV_PASS",
+  "internal_password": "$SNMP_INTERNAL_PASS",
+  "community": "$SNMP_COMMUNITY"
+}
+_RBEOF_
+
   #drill password token
   DRILL_SECRET="`< /dev/urandom tr -dc A-Za-z0-9 | head -c128 | sed 's/ //g'`"
   cat > /var/chef/data/data_bag_encrypted/passwords/drill.json <<-_RBEOF_
