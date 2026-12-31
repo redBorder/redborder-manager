@@ -269,9 +269,11 @@ serf_conf["rejoin_after_leave"] = true
 serf_tags["mode"] = mode
 
 # Create json file configuration
-file_serf_conf = File.open(SERFJSON,"w")
+# It has the encrypt key: only root (Serf runs as root)
+file_serf_conf = File.open(SERFJSON, "w", 0o600)
 file_serf_conf.write(serf_conf.to_json)
 file_serf_conf.close
+File.chmod(0o600, SERFJSON)
 
 # Create json tags file
 file_serf_tags = File.open(TAGSJSON,"w")

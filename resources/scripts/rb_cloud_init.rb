@@ -164,5 +164,7 @@ config = config_postgresql(config, userdata_config)
 config = config_s3(config, userdata_config)
 config = config_elasticache(config, userdata_config)
 
-File.write(@initconf_path, config.to_yaml)
+# It has the Serf encrypt key: only root
+File.write(@initconf_path, config.to_yaml, perm: 0o600)
+File.chmod(0o600, @initconf_path)
 system("systemctl start rb-init-conf")

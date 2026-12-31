@@ -470,7 +470,9 @@ unless yesno # yesno is "yes" -> true
     cancel_wizard
 end
 
-File.open(CONFFILE, 'w') {|f| f.write general_conf.to_yaml } #Store
+# Store. It has the Serf encrypt key: only root
+File.open(CONFFILE, 'w', 0o600) {|f| f.write general_conf.to_yaml }
+File.chmod(0o600, CONFFILE)
 
 #exec("#{ENV['RBBIN']}/rb_init_conf.sh")
 command = "#{ENV['RBBIN']}/rb_init_conf"

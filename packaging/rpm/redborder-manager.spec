@@ -89,6 +89,11 @@ update-alternatives --set java $(find /usr/lib/jvm/*java-1.8.0-openjdk* -name "j
 # Links of the ruby scripts that are no longer in the package (after the files
 # of the old package are removed)
 [ -h /usr/lib/redborder/bin/rb_simulate_attack ] && [ ! -e /usr/lib/redborder/scripts/rb_simulate_attack.rb ] && rm -f /usr/lib/redborder/bin/rb_simulate_attack || :
+# Files with the Serf encrypt key or the S3 keys: only root
+for f in /etc/serf/00first.json /etc/redborder/rb_init_conf.yml /etc/redborder/s3_init_conf.yml /etc/redborder/s3_malware_init_conf.yml; do
+  [ -f "$f" ] && chmod 0600 "$f"
+done
+:
 
 %files
 %defattr(0755,root,root)
