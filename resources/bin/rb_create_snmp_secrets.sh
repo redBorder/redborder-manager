@@ -1,44 +1,41 @@
 #!/bin/bash
 
-# Creates the SNMP credentials (rBglobal/snmp) on clusters installed before they
-# were generated per installation. The item is not encrypted because proxies and
-# cloud sensors do not have the data bag secret.
+# Creates the SNMP credentials (passwords/snmp, encrypted) on clusters installed
+# before they were generated per installation. Only the managers can read them.
 # It is only created (POST), so an existing item is never overwritten, even if
-# several managers run this at the same time.
+# several managers run this at the same time. They are never written to disk.
 
 source /etc/profile
 
 KNIFE_CONF="/root/.chef/knife.rb"
 
-function random_secret(){
-  < /dev/urandom tr -dc A-Za-z0-9 | head -c32
-}
+knife exec -c $KNIFE_CONF -E '
+require "securerandom"
 
-if knife data bag show rBglobal snmp -c $KNIFE_CONF &>/dev/null; then
-  echo "rBglobal/snmp data bag item already exists, nothing to do"
+rest = Chef::ServerAPI.new(Chef::Config[:chef_server_url])
+
+begin
+  rest.get("data/passwords/snmp")
+  puts "passwords/snmp data bag item already exists, nothing to do"
   exit 0
-fi
+rescue Net::HTTPClientException => e
+  raise unless e.response.code == "404"
+end
 
-TMPDIR=$(mktemp -d)
-trap 'rm -rf $TMPDIR' EXIT
-chmod 0700 $TMPDIR
+item = { "id" => "snmp", "username" => "rb_snmp" }
+%w[auth_password priv_password internal_password community].each do |key|
+  item[key] = SecureRandom.alphanumeric(32)
+end
+secret = Chef::EncryptedDataBagItem.load_secret("/etc/chef/encrypted_data_bag_secret")
 
-cat > $TMPDIR/snmp.json <<_RBEOF_
-{
-  "id": "snmp",
-  "username": "rb_snmp",
-  "auth_password": "$(random_secret)",
-  "priv_password": "$(random_secret)",
-  "internal_password": "$(random_secret)",
-  "community": "$(random_secret)"
-}
-_RBEOF_
-
-if knife raw -m POST -i $TMPDIR/snmp.json /data/rBglobal -c $KNIFE_CONF &>/dev/null; then
-  echo "rBglobal/snmp data bag item created"
-elif knife data bag show rBglobal snmp -c $KNIFE_CONF &>/dev/null; then
-  echo "rBglobal/snmp data bag item created by another manager"
-else
-  echo "Error creating rBglobal/snmp data bag item"
-  exit 1
-fi
+begin
+  rest.post("data/passwords", Chef::EncryptedDataBagItem.encrypt_data_bag_item(item, secret))
+  puts "passwords/snmp data bag item created"
+rescue Net::HTTPClientException => e
+  raise unless e.response.code == "409"
+  puts "passwords/snmp data bag item created by another manager"
+end
+'
+RET=$?
+[ $RET -eq 0 ] || echo "Error creating passwords/snmp data bag item"
+exit $RET
