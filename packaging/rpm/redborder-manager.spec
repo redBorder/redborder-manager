@@ -86,6 +86,9 @@ fi
 
 %posttrans
 update-alternatives --set java $(find /usr/lib/jvm/*java-1.8.0-openjdk* -name "java"|head -n 1)
+# Links of the ruby scripts that are no longer in the package (after the files
+# of the old package are removed)
+[ -h /usr/lib/redborder/bin/rb_simulate_attack ] && [ ! -e /usr/lib/redborder/scripts/rb_simulate_attack.rb ] && rm -f /usr/lib/redborder/bin/rb_simulate_attack || :
 
 %files
 %defattr(0755,root,root)
